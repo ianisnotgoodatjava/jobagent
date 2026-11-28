@@ -48,15 +48,43 @@ KINDS = (HERITAGE, GROUP, SCHOOL, LANGUAGE, SPORT, HOBBY, EMPLOYER, PLACE)
 _MARKET_KINDS = {HERITAGE, PLACE}
 
 
-def make(kind: str, label: str, terms=None, search=None) -> dict:
-    """One trait, normalised. Unknown kinds are kept as "group"."""
+def make(kind: str, label: str, terms=None, search=None, exact=None) -> dict:
+    """One trait, normalised. Unknown kinds are kept as "group".
+
+    `terms` match in any case; `exact` match only as written, which is what
+    an acronym needs: "MIT" in a bio is the school, "mit" in German is not.
+    """
     kind = (kind or "").strip().lower()
     kind = kind if kind in KINDS else GROUP
     label = (label or "").strip()
     terms = [t.strip() for t in (terms or [label]) if t and t.strip()]
     return {"kind": kind, "label": label or (terms[0] if terms else ""),
             "terms": terms,
+            "exact": [e.strip() for e in exact or [] if e and e.strip()],
             "search": [s.strip() for s in (search or terms[:2]) if s.strip()]}
+
+
+# An acronym worth matching: three to eight capitals, digits or "&". Two
+# letters are too ambiguous to stand for one school -- "UC" is Chicago to
+# one registry and California to everyone else.
+_ACRONYM_RE = re.compile(r"^[A-Z][A-Z0-9&]{2,7}$")
+
+
+def with_aliases(trait: dict, names=(), acronyms=()) -> dict:
+    """The trait, also matching the other names a registry knows it by."""
+    seen = {t.lower() for t in trait["terms"]}
+    terms = list(trait["terms"])
+    for name in names:
+        name = (name or "").strip()
+        if len(name) >= 4 and name.lower() not in seen:
+            seen.add(name.lower())
+            terms.append(name)
+    exact = list(trait.get("exact") or [])
+    for a in acronyms:
+        a = (a or "").strip()
+        if _ACRONYM_RE.match(a) and a not in exact:
+            exact.append(a)
+    return {**trait, "terms": terms, "exact": exact}
 
 
 def parse_flag(value: str) -> dict:
@@ -82,7 +110,8 @@ def from_profile(profile: dict, resume_me: dict | None = None,
         for t in (profile or {}).get("common_ground") or []:
             if isinstance(t, dict):
                 traits.append(make(t.get("kind"), t.get("label"),
-                                   t.get("terms"), t.get("search")))
+                                   t.get("terms"), t.get("search"),
+                                   t.get("exact")))
         me = resume_me or {}
         traits += [make(SCHOOL, s) for s in me.get("schools") or []]
         traits += [make(LANGUAGE, l) for l in me.get("languages") or []]
@@ -101,9 +130,21 @@ def signature(traits: list[dict]) -> str:
     return ";".join(sorted(f"{t['kind']}:{t['label'].lower()}" for t in traits))
 
 
-def _terms_re(terms: list[str]) -> re.Pattern:
+def _terms_re(terms: list[str], flags=re.I) -> re.Pattern:
     alts = "|".join(re.escape(t) for t in sorted(terms, key=len, reverse=True))
-    return re.compile(r"(?<!\w)(?:" + alts + r")(?!\w)", re.I)
+    return re.compile(r"(?<!\w)(?:" + alts + r")(?!\w)", flags)
+
+
+def _states(text: str, trait: dict) -> bool:
+    """Whether `text` names this trait, by any of its terms or acronyms."""
+    if trait["terms"] and _terms_re(trait["terms"]).search(text):
+        return True
+    exact = trait.get("exact") or []
+    return bool(exact) and bool(_terms_re(exact, 0).search(text))
+
+
+def _all_terms(trait: dict) -> list[str]:
+    return list(trait["terms"]) + list(trait.get("exact") or [])
 
 
 _COVERAGE = (r"\b(cover(s|ed|ing|age)?( of)?|exposure to|invest(s|ed|ing)? in|"
@@ -123,7 +164,7 @@ def _strip_coverage(evidence: str, traits: list[dict]) -> str:
     text = evidence
     for t in traits:
         if t["kind"] in _MARKET_KINDS:
-            alts = "|".join(re.escape(x) for x in t["terms"])
+            alts = "|".join(re.escape(x) for x in _all_terms(t))
             text = re.sub(_COVERAGE + rf"(?:{alts})\w*", " ", text, flags=re.I)
     return text
 
@@ -131,7 +172,7 @@ def _strip_coverage(evidence: str, traits: list[dict]) -> str:
 def match(evidence: str, traits: list[dict]) -> dict | None:
     """The strongest of your traits the evidence states, or None."""
     text = _strip_coverage(evidence or "", traits)
-    hits = [t for t in traits if _terms_re(t["terms"]).search(text)]
+    hits = [t for t in traits if _states(text, t)]
     if not hits:
         return None
     return min(hits, key=lambda t: KINDS.index(t["kind"]))
@@ -148,13 +189,13 @@ def check(person: dict, traits: list[dict]) -> str:
     if _NAME_GUESS_RE.search(evidence):
         return "connection inferred, not stated"
     for t in traits:
-        alts = "|".join(re.escape(x) for x in t["terms"])
+        alts = "|".join(re.escape(x) for x in _all_terms(t))
         if re.search(_HEDGE + rf"(?:{alts})", evidence, re.I):
             return "connection inferred, not stated"
     if not traits:
         return "no traits to look for"
     if not match(evidence, traits):
-        if any(_terms_re(t["terms"]).search(evidence) for t in traits):
+        if any(_states(evidence, t) for t in traits):
             return "a market they cover, not their background"
         return "evidence names none of the traits searched for"
     if not (person.get("source") or "").strip().lower().startswith("http"):

@@ -116,6 +116,8 @@ FILES = {e.name: e for e in (
           "contacts from the batch research pass"),
     Entry("site_people", "site_people.json", CACHE,
           "people read off firms' own websites, 14 days"),
+    Entry("ror_names", "ror_names.json", CACHE,
+          "each school's other names and acronyms from ROR (CC0), asked once"),
     Entry("enriched", "enriched.json", CACHE,
           "posting links already fetched, so dead ones are not re-fetched"),
 )}

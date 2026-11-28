@@ -267,3 +267,129 @@ class TestWhichApplicationsTheSweepChecks:
         rows = [_row(f"Firm {c}") for c in "ABCDEFG"]
         assert len(cg.pending(rows, TRAITS, limit=3, store={},
                               today=TODAY)) == 3
+
+
+# --- school aliases, from the public-domain registry ------------------------
+
+ROR_PAYLOAD = {"items": [
+    {"id": "https://ror.org/000wrong", "names": [
+        {"value": "Example State University", "types": ["ror_display", "label"]}]},
+    {"id": "https://ror.org/000exmpl", "names": [
+        {"value": "EU", "types": ["acronym"]},
+        {"value": "EXU", "types": ["acronym"]},
+        {"value": "ExampleU", "types": ["alias"]},
+        {"value": "Universidad de Example", "types": ["label"]},
+        {"value": "Example University", "types": ["ror_display", "label"]}]},
+]}
+
+
+class TestSchoolAliases:
+    def test_registry_record_must_carry_the_exact_name(self):
+        from jobagent.sources import ror
+        found = ror.parse(ROR_PAYLOAD, "Example University")
+        assert found["ror"] == "https://ror.org/000exmpl"
+        assert "ExampleU" in found["names"] and "Universidad de Example" in found["names"]
+        assert found["acronyms"] == ["EU", "EXU"]
+
+    def test_nearest_sounding_school_is_not_a_match(self):
+        from jobagent.sources import ror
+        assert ror.parse(ROR_PAYLOAD, "Example College") == {}
+
+    def test_a_miss_is_remembered_and_not_asked_again(self):
+        from jobagent.sources import ror
+        calls = []
+        fake = lambda school: calls.append(school) or {"items": []}
+        assert ror.names_for("Nowhere Institute Of Things", fetch=fake) == {}
+        assert ror.names_for("Nowhere Institute Of Things", fetch=fake) == {}
+        assert calls == ["Nowhere Institute Of Things"]
+
+    def test_a_network_failure_is_not_remembered(self):
+        from jobagent.sources import ror
+        def down(school):
+            raise OSError("offline")
+        assert ror.names_for("Somewhere Polytechnic", fetch=down) == {}
+        assert ror.names_for("Somewhere Polytechnic",
+                             fetch=lambda s: {"items": []}) == {}
+
+    def test_aliases_match_and_two_letter_acronyms_are_dropped(self):
+        school = st.make("school", "Example University")
+        wide = st.with_aliases(school, ["ExampleU", "Universidad de Example"],
+                               ["EU", "EXU"])
+        assert wide["exact"] == ["EXU"]
+        assert st.match("Graduated from ExampleU in 2019", [wide])
+        assert st.match("Licenciatura, Universidad de Example", [wide])
+        assert st.match("B.S., EXU", [wide])
+
+    def test_acronyms_match_only_in_capitals(self):
+        wide = st.with_aliases(st.make("school", "Example University"), [], ["EXU"])
+        assert st.match("profile at exu.example.com", [wide]) is None
+        assert st.match("Studied at EXU", [wide])["label"] == "Example University"
+
+    def test_only_school_traits_are_widened(self):
+        traits = [st.make("school", "Example University"), st.make("hobby", "chess")]
+        seen = []
+        out = cg.with_school_aliases(
+            traits, lookup=lambda s: seen.append(s) or {"names": ["ExampleU"]})
+        assert seen == ["Example University"]
+        assert "ExampleU" in out[0]["terms"] and out[1] == traits[1]
+
+
+# --- people already on file, before any paid search ------------------------
+
+ROWS = [
+    {"name": "Robin Marlow", "title": "Vice President, Structured Credit",
+     "url": "https://example.com/team/robin",
+     "education": [{"school": "Example University", "degree": "B.A.",
+                    "field": "Economics"}],
+     "employment": [], "languages": []},
+    {"name": "Dana Rourke", "title": "Associate, Investor Relations",
+     "url": "https://example.com/team/dana",
+     "education": [], "employment": [{"firm": "Example Corp"}],
+     "languages": ["Portuguese"]},
+    {"name": "Lee Nothing", "title": "Analyst", "url": "https://example.com/lee",
+     "education": [{"school": "Another College"}], "employment": [],
+     "languages": []},
+]
+BIOS = {
+    "Kim Ashby": ("Kim joined in 2021. Outside work she is a competitive rower "
+                  "and chess player.", "https://example.com/team/kim",
+                  "Senior Associate, Structured Credit"),
+    "Pat Covers": ("Pat covers Portugal and Spain banks. He joined in 2019.",
+                   "https://example.com/team/pat", "Analyst, Banks"),
+}
+
+
+class TestPeopleAlreadyOnFile:
+    def test_facts_and_bios_are_checked_for_free(self):
+        found = cg.known("Normere's", "Structured Credit Analyst", TRAITS,
+                         rows=ROWS, bios=BIOS)
+        names = [p["name"] for p in found]
+        assert set(names) == {"Robin Marlow", "Dana Rourke", "Kim Ashby"}
+        robin = next(p for p in found if p["name"] == "Robin Marlow")
+        assert (robin["trait"], robin["via"]) == ("Example University",
+                                                  "people database")
+        kim = next(p for p in found if p["name"] == "Kim Ashby")
+        assert kim["via"] == "firm site bio" and kim["kind"] == "sport"
+        assert "rower" in kim["evidence"]
+
+    def test_nearest_the_role_first(self):
+        found = cg.known("Normere's", "Structured Credit Analyst", TRAITS,
+                         rows=ROWS, bios=BIOS)
+        assert found[0]["relevance"] == st.SAME_TEAM
+        assert found[-1]["name"] == "Dana Rourke"
+
+    def test_a_market_they_cover_is_not_common_ground(self):
+        found = cg.known("Normere's", "", TRAITS, rows=[], bios=BIOS)
+        assert "Pat Covers" not in [p["name"] for p in found]
+
+    def test_the_strongest_shared_thing_is_the_one_reported(self):
+        found = cg.known("Normere's", "", TRAITS, rows=ROWS[1:2], bios={})
+        assert found[0]["trait"] == "Portuguese"     # language beats employer
+
+    def test_no_traits_no_search(self):
+        assert cg.known("Normere's", "", [], rows=ROWS, bios=BIOS) == []
+
+    def test_facts_read_as_sentences(self):
+        assert cg.facts_evidence(ROWS[0]) == ["B.A. Economics at Example University"]
+        assert cg.facts_evidence(ROWS[1]) == ["Previously at Example Corp",
+                                              "Languages: Portuguese"]
