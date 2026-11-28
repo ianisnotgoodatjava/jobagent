@@ -564,8 +564,18 @@ what you have in common with people says who you are:
 ```
 
 `kind` is one of heritage, group, school, language, sport, hobby, employer or
-place. `terms` are the phrases a bio would use. For a one-off search, add
-traits on the command line, or search only for those:
+place. `terms` are the phrases a bio would use, and `exact` lists acronyms
+that should match only in capitals. Schools also match every other name the
+[Research Organization Registry](https://ror.org) knows them by — its
+aliases, translations and acronyms of three letters or more — so "UChicago"
+counts for the University of Chicago. ROR's data is public domain (CC0); each
+school is looked up once and cached.
+
+Before any paid search it checks the people already on file at the firm —
+schools, past employers and languages in `people.db`, and the bios kept from
+firms' own sites. That costs nothing and runs even with no model configured.
+For a one-off search, add traits on the command line, or search only for
+those:
 
 ```bash
 python cli.py common-ground --row 242                     # one application

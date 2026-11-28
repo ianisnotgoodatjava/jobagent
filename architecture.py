@@ -45,7 +45,7 @@ LAYOUT = {
     "sources": ["app_scanner", "rejection_scanner", "reply_scanner", "link_finder",
                 "apply_capture", "confirmation_corpus", "muse", "claude_api",
                 "claude_cli", "llm", "job_finder", "interview_signals",
-                "interview_calendar", "interview_model", "rejection_model"],
+                "interview_calendar", "interview_model", "rejection_model", "ror"],
     # people: who to contact and at what address
     "people": ["people_finder", "edgar_finder", "team_pages", "people_search",
                "sourcing", "contact_finder", "contact_policy", "address_book",

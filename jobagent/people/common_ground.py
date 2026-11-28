@@ -102,9 +102,13 @@ _AGENCY_RE = re.compile(
 
 # --- traits --------------------------------------------------------------------
 
-def my_traits(extra: list[str] | None = None,
-              only_extra: bool = False) -> list[dict]:
-    """The traits to look for: profile.json, the resume, and any --trait."""
+def my_traits(extra: list[str] | None = None, only_extra: bool = False,
+              aliases: bool = True) -> list[dict]:
+    """The traits to look for: profile.json, the resume, and any --trait.
+
+    Schools also match the other names the open registry knows them by
+    ("UChicago" for the University of Chicago), unless `aliases` is off.
+    """
     me = {}
     if not only_extra:
         try:
@@ -112,15 +116,135 @@ def my_traits(extra: list[str] | None = None,
             me = affinity.me_from_resume(resume_bank.load())
         except Exception:
             me = {}
-    return traits_mod.from_profile(sender_profile.load(), me, extra,
-                                   only_extra=only_extra)
+    traits = traits_mod.from_profile(sender_profile.load(), me, extra,
+                                     only_extra=only_extra)
+    return with_school_aliases(traits) if aliases else traits
+
+
+def with_school_aliases(traits: list[dict], lookup=None) -> list[dict]:
+    """Each school trait widened by its registry names; the rest unchanged."""
+    from jobagent.sources import ror
+    lookup = lookup or ror.names_for
+    out = []
+    for t in traits:
+        if t["kind"] == traits_mod.SCHOOL:
+            found = lookup(t["label"]) or {}
+            t = traits_mod.with_aliases(t, found.get("names") or [],
+                                        found.get("acronyms") or [])
+        out.append(t)
+    return out
+
+
+# --- people already on file ------------------------------------------------------
+#
+# The paid search goes looking for strangers. Before it does, the people
+# database already holds thousands of people read off firms' own sites and
+# FINRA, with their schools, past employers and languages, and the firm-page
+# cache keeps many of their bios. Checking those costs nothing and needs no
+# model, so it runs first and runs even when no model is configured.
+
+_SENTENCE_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z])")
+
+
+def facts_evidence(person: dict) -> list[str]:
+    """What the stored profile states, as sentences shared_traits can read."""
+    out = []
+    for e in person.get("education") or []:
+        if e.get("school"):
+            what = " ".join(x for x in (e.get("degree"), e.get("field")) if x)
+            out.append(f"{what} at {e['school']}" if what
+                       else f"Studied at {e['school']}")
+    for e in person.get("employment") or []:
+        if e.get("firm"):
+            out.append(f"Previously at {e['firm']}")
+    for lang in person.get("languages") or []:
+        out.append(f"Languages: {lang}")
+    return [s.strip() for s in out if s.strip()]
+
+
+def bio_evidence(bio: str) -> list[str]:
+    """A bio's sentences, each short enough to quote back."""
+    text = re.sub(r"\s+", " ", bio or "").strip()
+    return [s[:240] for s in _SENTENCE_RE.split(text) if len(s) > 8]
+
+
+def _relevance_for(title: str, role: str) -> str:
+    score = _desk_score({"title": title}, role)
+    return (traits_mod.SAME_TEAM if score >= 2 else
+            traits_mod.SAME_FUNCTION if score == 1 else traits_mod.ELSEWHERE)
+
+
+def known(company: str, role: str, traits: list[dict], rows=None,
+          bios=None) -> list[dict]:
+    """People already on file at `company` who share something with you.
+
+    `rows` (people_db.at_company's shape) and `bios` ({name: (bio, url)})
+    can be passed in; by default they are read from the database and the
+    firm-page cache. Every match goes through the same check as the paid
+    search, so a fact on file is reported only if it states a trait.
+    """
+    if not traits:
+        return []
+    if rows is None:
+        try:
+            from jobagent.people import people_db
+            rows = people_db.at_company(people_db.connect(), company, role)
+        except Exception:
+            rows = []
+    if bios is None:
+        bios = {}
+        try:
+            from jobagent.people import site_people
+            entry = (storage.read(site_people.CACHE, {}) or {}).get(
+                site_people._cache_key(company)) or {}
+            for p in (entry.get("result") or {}).get("people") or []:
+                if (p.get("bio") or "").strip() and p.get("name"):
+                    bios[p["name"]] = (p["bio"], p.get("url", ""), p.get("title", ""))
+        except Exception:
+            bios = {}
+
+    candidates: dict[str, dict] = {}
+    titles = {}
+    for p in rows:
+        titles[p["name"].lower()] = p.get("title", "")
+        for ev in facts_evidence(p):
+            candidates.setdefault(p["name"].lower(), {"name": p["name"],
+                                  "title": p.get("title", ""), "options": []})
+            candidates[p["name"].lower()]["options"].append(
+                (ev, p.get("url", ""), "people database"))
+    for name, (bio, url, title) in bios.items():
+        c = candidates.setdefault(name.lower(), {
+            "name": name, "title": titles.get(name.lower()) or title,
+            "options": []})
+        c["options"] += [(s, url, "firm site bio") for s in bio_evidence(bio)]
+
+    found = []
+    for c in candidates.values():
+        best = None
+        for ev, url, via in c["options"]:
+            person = {"name": c["name"], "title": c["title"], "evidence": ev,
+                      "source": url}
+            if traits_mod.check(person, traits):
+                continue
+            hit = traits_mod.match(ev, traits)
+            rank = traits_mod.KINDS.index(hit["kind"])
+            if best is None or rank < best[0]:
+                best = (rank, {**person, "kind": hit["kind"],
+                               "trait": hit["label"], "via": via,
+                               "relevance": _relevance_for(c["title"], role),
+                               "band": people_search.band(c["title"])})
+        if best:
+            found.append(best[1])
+    found.sort(key=lambda p: traits_mod.sort_key(p, _desk_score(p, role)))
+    return found
 
 
 def describe(traits: list[dict]) -> str:
     """The trait list as the model reads it."""
     lines = []
     for t in sorted(traits, key=lambda t: traits_mod.KINDS.index(t["kind"])):
-        also = [x for x in t["terms"] if x.lower() != t["label"].lower()]
+        also = [x for x in t["terms"] + (t.get("exact") or [])
+                if x.lower() != t["label"].lower()]
         lines.append(f"- {t['kind']}: {_KIND_WORDS[t['kind']]} {t['label']}"
                      + (f" (also written: {', '.join(also[:8])})" if also else ""))
     return "\n".join(lines)
@@ -222,10 +346,13 @@ def for_application(company: str, role: str, traits: list[dict],
     sig = traits_mod.signature(traits)
     store = _load()
     cached = store.get(key)
+    on_file = known(company, role, traits)
     if cached and cached.get("traits") == sig and not redo:
-        return {**cached, "cached": True, **links(company, role, traits)}
+        return {**cached, "cached": True, "known": on_file,
+                **links(company, role, traits)}
 
-    result = {"company": company, "role": role, **links(company, role, traits)}
+    result = {"company": company, "role": role, "known": on_file,
+              **links(company, role, traits)}
     if not (use_model and llm.available()):
         result["skipped"] = ("no model configured" if use_model
                              else "links only")
@@ -252,6 +379,16 @@ def show(result: dict, verbose: bool = True) -> None:
     print(f"{company}" + (f"  —  {role}" if role else ""))
     if result.get("cached"):
         print(f"  (checked {result.get('checked')}; --redo to research again)")
+
+    on_file = result.get("known") or []
+    if on_file:
+        print(f"\n  Already on file ({len(on_file)}), free, nearest the role "
+              f"first:")
+        for p in on_file:
+            print(f"\n  · {p['name']} — {p.get('title') or 'title unknown'}")
+            print(f"      {p['relevance']}; {p['trait']} ({p['kind']}): "
+                  f"{p['evidence'][:80]}")
+            print(f"      from the {p['via']}: {p['source']}")
 
     people = result.get("people") or []
     if people:
@@ -377,10 +514,16 @@ def sweep(days_back: int = 14, limit: int = 5, dry_run: bool = False) -> None:
     if dry_run or not llm.available():
         print(f"  {len(todo)} new application(s) to check"
               + ("" if llm.available() else
-                 " — no model configured, so only the free searches:"))
+                 " — no model configured, so people on file and free "
+                 "searches only:"))
         for r in todo:
             print(f"    row {r.get('row_number', '?'):>4}  {r['Company'][:30]:30s}"
                   f" {(r.get('Position') or '')[:40]}")
+            # Free and local, so it runs on a dry run and with no model.
+            for p in known(r["Company"].strip(),
+                           (r.get("Position") or "").strip(), traits)[:3]:
+                print(f"           on file: {p['name'][:24]:24s} "
+                      f"{p['trait']}: {p['evidence'][:40]}")
         print("  searches for one: python cli.py common-ground --row N "
               "--links-only")
         return
@@ -392,8 +535,11 @@ def sweep(days_back: int = 14, limit: int = 5, dry_run: bool = False) -> None:
         people = result.get("people") or []
         line = (f"{len(people)} found" if "checked" in result
                 else result.get("error", "failed")[:60])
+        on_file = result.get("known") or []
+        if on_file:
+            line += f", {len(on_file)} already on file"
         print(f"  {company[:30]:30s} {line}")
-        for p in people[:3]:
+        for p in on_file[:2] + people[:3]:
             print(f"      {p['name'][:26]:26s} {p['relevance']:14s} "
                   f"{p['trait']}: {p['evidence'][:36]}")
     print("  details: python cli.py common-ground --row N")
