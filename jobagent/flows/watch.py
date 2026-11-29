@@ -168,6 +168,10 @@ def run(days_back: int = 14, limit: int = 3, min_fit: float = 2.0,
             step(fix_positions.run, dry_run=False, days_back=520)
             step(location_backfill.run, dry_run=False)
             step(network_audit.run, days_back=460, dry_run=False)
+            # Every open application's firm, a few a night: outreach only
+            # reaches the newest ten, so older firms were never read at all.
+            from jobagent.people import people_search
+            step(people_search.sweep_sites, days_back=90, limit=10)
             if llm.available():
                 from jobagent.sources import job_finder
                 step(job_finder.run)

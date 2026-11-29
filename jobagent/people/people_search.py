@@ -32,6 +32,7 @@ build one when the evidence conflicts, so a candidate can be real and still
 arrive with no address. That is reported rather than papered over with a guess.
 """
 
+import datetime
 import re
 import time
 
@@ -265,7 +266,8 @@ def with_addresses(candidates: list[dict], domain: str,
 
 
 def find(company: str, role: str = "", domain: str = "", state: str = "NY",
-         limit: int = 12, website: str = "", posting: dict | None = None) -> dict:
+         limit: int = 12, website: str = "", posting: dict | None = None,
+         hints: tuple = ()) -> dict:
     """{candidates, dropped, notes, domain} for one company.
 
     `dropped` is the people who exist but cannot be written to -- already
@@ -326,7 +328,8 @@ def find(company: str, role: str = "", domain: str = "", state: str = "NY",
     site: dict = {}
     try:
         from jobagent.people import site_people
-        site = site_people.find(company, domain=domain, website=website)
+        site = site_people.find(company, domain=domain, website=website,
+                                 hints=tuple(hints))
         notes += [f"firm site: {n}" for n in site.get("notes", [])[-1:]]
         published = site.get("people") or []
         if published:
@@ -525,3 +528,82 @@ def _print_linkedin(target: dict) -> None:
     for url in posting_target.linkedin_urls(target):
         print(f"  {url}")
 
+
+
+# --- reading every open application's firm -------------------------------------
+#
+# Outreach reads ten firms a pass, newest first, so an older application
+# never reached the front and its firm's site was never read at all. Others
+# sat cached as "no website found" with the firm's own domain already on the
+# sheet. This walks the open applications a few firms a pass and reads the
+# ones that need it, with every domain the sheet states as a hint.
+
+def coverage_targets(rows: list[dict], cache: dict, days_back: int = 90,
+                     domain_lookup=None,
+                     today: datetime.date | None = None
+                     ) -> list[tuple[dict, str, tuple]]:
+    """[(row, mail domain, site hints)] for firms whose site needs reading.
+
+    Newest application first, one per firm, open ones only. Pure apart from
+    `domain_lookup` (company -> mail domain), which defaults to none.
+    """
+    from jobagent.core import company_id, status as status_mod
+    from jobagent.core.date_utils import parse_date
+    from jobagent.people import site_discovery, site_people
+
+    today = today or datetime.date.today()
+    cutoff = today - datetime.timedelta(days=days_back)
+
+    def applied(r):
+        return (parse_date(r.get("Applied Draes") or r.get("Applied Date") or "")
+                or datetime.date.min)
+
+    out, seen = [], set()
+    for row in sorted(rows, key=applied, reverse=True):
+        company = (row.get("Company") or "").strip()
+        if not company or applied(row) < cutoff:
+            continue
+        if not status_mod.is_open(row.get("Status", "")):
+            continue
+        firm = company_id.key(company)
+        if firm in seen:
+            continue
+        seen.add(firm)
+        domain = domain_lookup(company) if domain_lookup else ""
+        hints = tuple(h for h in site_discovery.domain_hints(company, rows)
+                      if h != domain)
+        entry = cache.get(site_people._cache_key(company))
+        if site_people.needs_reading(entry, tuple(h for h in (domain, *hints)
+                                                  if h), today=today):
+            out.append((row, domain, hints))
+    return out
+
+
+def sweep_sites(days_back: int = 90, limit: int = 15,
+                dry_run: bool = False) -> None:
+    """Reads the sites of open applications' firms that have not been read."""
+    from jobagent.core import storage
+    from jobagent.people import company_formats, site_people
+    from jobagent.store import sheets
+
+    targets = coverage_targets(
+        sheets.list_rows(), storage.read(site_people.CACHE, {}) or {},
+        days_back, domain_lookup=lambda c: company_formats.domain_for(c)[0])
+    print(f"  {len(targets)} firm(s) with open applications need their site "
+          f"read; {min(len(targets), limit)} this pass")
+    for row, domain, hints in targets[:limit]:
+        company = row["Company"].strip()
+        given = ", ".join(x for x in (domain, *hints) if x) or "no domain known"
+        if dry_run:
+            print(f"    {company[:32]:32s} {given[:60]}")
+            continue
+        try:
+            result = find(company, role=row.get("Position", ""), domain=domain,
+                          hints=hints)
+        except Exception as exc:
+            print(f"    {company[:32]:32s} failed: {type(exc).__name__}")
+            continue
+        found = len(result.get("candidates") or []) + len(result.get("dropped") or [])
+        site = next((n for n in reversed(result.get("notes") or [])
+                     if n.startswith("firm site:")), "")
+        print(f"    {company[:32]:32s} {found:3d} people  {site[11:80]}")

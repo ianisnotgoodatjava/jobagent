@@ -734,25 +734,32 @@ def find_website(company: str, hints: tuple = (), fetch=None,
     fetch = fetch or _fetch
     tried = []
     words = distinctive_words(company)
+    unreadable = ""
     for hint in hints:
         if not hint:
             continue
         url = hint if "://" in hint else f"https://{hint}"
         parsed = urllib.parse.urlparse(url)
         root = f"{parsed.scheme}://{parsed.netloc}"
+        if root in tried:
+            continue
         try:
             final, html = fetch(root)
         except Exception:
             tried.append(root)
             continue
+        tried.append(root)
         # A hint is evidence already, so it does not need the title test —
         # but a parked or unrelated domain still should not pass.
         if names_company(html, company) or (words and words[0] in html.lower()):
             return final, html, f"given ({root})"
         # The firm's domain is known and it answered; it just cannot be read
-        # (a bot check, a JavaScript shell). Guessing past it is how a
-        # lookalike gets read instead, so stop here and say so.
-        return "", "", f"{root} answered but shows nothing readable"
+        # (a bot check, a JavaScript shell). The next hint may be the one
+        # that reads -- the mail domain and the website often differ -- but
+        # guessing past every hint is how a lookalike gets read instead.
+        unreadable = unreadable or root
+    if unreadable:
+        return "", "", f"{unreadable} answered but shows nothing readable"
     # The domain spelled exactly like the company is still asked first. If it
     # answers, it is the likelier owner — and if it answers with a bot check,
     # stopping is what kept Merworth Group from being read as the German
@@ -809,32 +816,54 @@ def find_website(company: str, hints: tuple = (), fetch=None,
     return "", "", "no website found that names the company"
 
 
+def needs_reading(entry: dict | None, hints=(), refresh: bool = False,
+                  today: datetime.date | None = None) -> bool:
+    """Whether a cached read of a firm's site should be done again.
+
+    Yes when there is none, when it is older than CACHE_DAYS, and -- the case
+    that used to wait two weeks -- when it found no website and a domain is
+    now known that it never tried. A firm sat cached as "no website found"
+    for days after its own addresses were on the sheet.
+    """
+    if refresh or not entry:
+        return True
+    try:
+        age = ((today or datetime.date.today())
+               - datetime.date.fromisoformat(entry["fetched"])).days
+    except (KeyError, ValueError, TypeError):
+        return True
+    if age > CACHE_DAYS:
+        return True
+    result = entry.get("result") or {}
+    if not result.get("website"):
+        tried = set(result.get("hints_tried") or [])
+        return any(h and h not in tried for h in hints)
+    return False
+
+
 def find(company: str, domain: str = "", website: str = "",
-         refresh: bool = False, fetch=None) -> dict:
+         refresh: bool = False, fetch=None, hints: tuple = ()) -> dict:
     """Everything the firm's own site publishes about its people.
 
     {website, pages, people, emails, mail_domain, pattern, pattern_evidence,
-     notes}. Each person is {name, title, email, source, url, verified}.
-    `fetch` is injectable so tests run without a network.
+     notes, hints_tried}. Each person is {name, title, email, source, url,
+     verified}. `hints` are more of the firm's own domains, strongest first
+     (site_discovery.domain_hints). `fetch` is injectable so tests run
+    without a network.
     """
     key = _cache_key(company)
     cache = {} if fetch else _load_cache()
     entry = cache.get(key)
-    if entry and not refresh:
-        try:
-            age = (datetime.date.today()
-                   - datetime.date.fromisoformat(entry["fetched"])).days
-        except (KeyError, ValueError):
-            age = CACHE_DAYS + 1
-        if age <= CACHE_DAYS:
-            return entry["result"]
+    given = tuple(h for h in (website, domain, *hints) if h)
+    if not needs_reading(entry, given, refresh):
+        return entry["result"]
 
     fetch = fetch or _fetch
     result = {"company": company, "website": "", "pages": [], "people": [],
               "emails": [],
               "mail_domain": "", "pattern": "", "pattern_evidence": "",
-              "notes": []}
-    home, html, how = find_website(company, (website, domain), fetch=fetch)
+              "notes": [], "hints_tried": list(given)}
+    home, html, how = find_website(company, given, fetch=fetch)
     if not home:
         result["notes"].append(how)
         return _remember(cache, key, result, fetch)

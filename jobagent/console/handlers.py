@@ -224,6 +224,12 @@ def cmd_auto_outreach(args):
     auto_outreach.run(limit=args.limit, want=args.contacts, dry_run=args.dry_run)
 
 
+def cmd_read_firm_sites(args):
+    from jobagent.people import people_search
+    people_search.sweep_sites(days_back=args.days, limit=args.limit,
+                              dry_run=args.dry_run)
+
+
 def cmd_find_people(args):
     from jobagent.people import people_search
     from jobagent.core import posting_target
