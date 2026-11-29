@@ -341,3 +341,71 @@ def _wikidata_get(params: dict, retries: int = 2) -> dict:
                 wait = 5
             time.sleep(min(wait, 30))
     return {}
+
+
+# --- the firm's domain, from what you already hold ---------------------------
+#
+# A firm whose site could not be found often had its own domain on the sheet
+# already: an address in the Contact column (jo.marlow@normere.com) or a
+# posting on the firm's own careers site (careers.normere-cap.com). Neither
+# was ever passed to the site reader, so it guessed the name as a .com and
+# gave up. These are better than any guess: one is where the firm's people
+# read mail, the other where it publishes its own jobs.
+
+# Hosts that are a hiring platform or a mail wrapper, never the employer.
+_PLATFORM_RE = re.compile(
+    r"linkedin|myworkday|workday|greenhouse|lever\.co|icims|taleo|"
+    r"smartrecruiters|jobvite|ashbyhq|bamboohr|oraclecloud|successfactors|"
+    r"ultipro|ukg|adp\.com|paylocity|paycom|indeed|ziprecruiter|glassdoor|"
+    r"rippling|gem\.com|avature|brassring|dayforce|jazzhr|breezy|recruitee|"
+    r"workable|teamtailor|eightfold|urldefense|proofpoint|handshake|"
+    r"wellfound|builtin|dice\.com|simplyhired|hirebridge|applytojob|"
+    r"careers-page|jobs\.ashby|bullhorn|clearcompany|saashr|hire\.trakstar",
+    re.I)
+
+# Second-level labels that are part of a country's suffix: co.uk, com.au.
+_SUFFIX_SECOND = {"co", "com", "org", "net", "ac", "gov", "edu"}
+
+
+def registrable(host: str) -> str:
+    """careers.example.com -> example.com; www.example.co.uk -> example.co.uk."""
+    host = (host or "").lower().strip().strip(".").split(":")[0]
+    host = re.sub(r"^www\d*\.", "", host)
+    parts = [p for p in host.split(".") if p]
+    if len(parts) < 2:
+        return ""
+    if (len(parts) >= 3 and parts[-2] in _SUFFIX_SECOND
+            and len(parts[-1]) == 2):
+        return ".".join(parts[-3:])
+    return ".".join(parts[-2:])
+
+
+def domain_hints(company: str, rows: list[dict]) -> list[str]:
+    """The firm's own domains the sheet already states, strongest first.
+
+    Contact addresses come first -- that is where the firm's people read
+    mail -- then postings on the firm's own site. Hiring platforms, mail
+    wrappers and personal mail are dropped. Pure: reads only the rows given.
+    """
+    from jobagent.core import company_id
+    from jobagent.people.company_formats import PERSONAL_DOMAINS
+
+    want = company_id.key(company)
+    mail, jobs = [], []
+    for row in rows:
+        if company_id.key(row.get("Company") or "") != want:
+            continue
+        for domain in re.findall(r"@([\w.-]+\.[a-z]{2,})",
+                                 (row.get("Contact") or "").lower()):
+            if domain not in PERSONAL_DOMAINS and not _PLATFORM_RE.search(domain):
+                mail.append(domain)
+        link = (row.get("Job Link") or "").strip()
+        if link.lower().startswith("http"):
+            host = urllib.parse.urlparse(link).netloc
+            if host and not _PLATFORM_RE.search(host):
+                jobs.append(registrable(host))
+    out = []
+    for d in mail + jobs:
+        if d and d not in out:
+            out.append(d)
+    return out

@@ -385,6 +385,20 @@ COMMANDS = [
     ),
     # ---------------------------------------------------------------- source
     Command(
+        'read-firm-sites', 'source',
+        "Read the people off each open application's firm site, using the "
+        'domains your sheet already holds — a few firms a pass',
+        "jobagent.console.handlers:cmd_read_firm_sites",
+        args=(
+            A('--days', type=int, default=90,
+              help='Open applications from the last N days (default 90)'),
+            A('--limit', type=int, default=15,
+              help='Firms to read this pass (default 15)'),
+            A('--dry-run', action="store_true",
+              help='List which firms would be read, and with which domains'),
+        ),
+    ),
+    Command(
         'find-people', 'source',
         'Rank reachable contacts at a company: desk match, VP/Director '
         'band, address, minus anyone emailed this year',
