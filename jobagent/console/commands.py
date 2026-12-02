@@ -139,7 +139,7 @@ COMMANDS = [
               help='Force the daily maintenance sweeps (dedupe, positions, '
                    'locations, network audit, job search)'),
             A('--no-deep', action="store_false", dest='deep',
-              help='Skip the maintenance sweeps even on the late pass'),
+              help='Skip the maintenance sweeps even on the 17:00 pass'),
             A('--dry-run', action="store_true"),
             A('--limit', type=int, default=3,
               help='Max applications to research this pass'),
@@ -174,6 +174,56 @@ COMMANDS = [
               help='Skip companies you have already applied to at all'),
             A('--per-area', type=int, default=4),
         ),
+    ),
+    Command(
+        'job-feed', 'scan',
+        'Read the LinkedIn and Handshake job-alert mail and push the '
+        'best new postings to your phone through ntfy. Never applies',
+        "jobagent.console.handlers:cmd_job_feed",
+        args=(
+            A('--hours', type=int, default=48,
+              help='How far back in the alert mail to read (default 48)'),
+            A('--min-fit', type=float, default=2.0,
+              help='Lowest fit score worth a push (default 2.0)'),
+            A('--max-push', type=int, default=6,
+              help='Most postings pushed one by one; the rest go in one '
+                   'summary push (default 6)'),
+            A('--dry-run', action="store_true",
+              help='Show what would be pushed without sending anything'),
+            A('--startups', action="store_true",
+              help='Also read the startup job boards (see `startups`)'),
+        ),
+    ),
+    Command(
+        'startups', 'scan',
+        'Find startups that are hiring: read the job boards of hiring YC '
+        'firms and any you add, and rank the open roles for your background. '
+        'Never applies',
+        "jobagent.console.handlers:cmd_startups",
+        args=(
+            A('--add', nargs='+', metavar='FIRM',
+              help='Add firms to watch: "Name", "Name=site.com", or '
+                   '"Name=ashby:slug" when the board slug is unusual'),
+            A('--min-fit', type=float, default=2.0,
+              help='Lowest fit score listed (default 2.0)'),
+            A('--limit', type=int, default=40),
+            A('--any-industry', action="store_true",
+              help='Watch hiring YC firms in every industry, not only '
+                   'finance-adjacent ones'),
+            A('--new-companies-only', action="store_true",
+              help='Skip firms you have already applied to'),
+            A('--boards', action="store_true",
+              help='Also list every startup with a board found, and how '
+                   'many roles it has open'),
+            A('--refresh', action="store_true",
+              help='Read the boards now, even if the last read is recent'),
+        ),
+    ),
+    Command(
+        'push-test', 'scan',
+        'Set up phone notifications: make an ntfy topic if none is set, '
+        'and send one test push',
+        "jobagent.console.handlers:cmd_push_test",
     ),
     Command(
         'parser-accuracy', 'scan',
@@ -987,9 +1037,19 @@ COMMANDS = [
         "jobagent.console.handlers:cmd_llm_status",
     ),
     Command(
+        'install-feed', 'agent',
+        'Write the launchd job that runs job-feed every 30 minutes (quiet '
+        'from midnight to 07:00)',
+        "jobagent.console.handlers:cmd_install_feed",
+        args=(
+            A('--load', action="store_true",
+              help='Also copy it to ~/Library/LaunchAgents and load it'),
+        ),
+    ),
+    Command(
         'install', 'agent',
-        'Write the launchd job that runs the pipeline at 06:00, 18:00 and '
-        '23:00, and print how to connect Claude to the tracker',
+        'Write the launchd job that runs the pipeline at 06:00, 12:00 and '
+        '17:00, and print how to connect Claude to the tracker',
         "jobagent.console.handlers:cmd_install",
         args=(
             A('--load', action="store_true",

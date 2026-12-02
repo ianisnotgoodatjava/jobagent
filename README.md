@@ -451,7 +451,7 @@ python cli.py install          # write it and look it over
 python cli.py install --load   # and schedule it
 ```
 
-The template fires at 06:00, 18:00 and 23:00. Each run does the full
+The template fires at 06:00, 12:00 and 17:00. Each run does the full
 pipeline: new applications, rejections, replies and networking, Job
 Description backfill, sort, colour, and the reach-out reminder email.
 
@@ -497,7 +497,7 @@ python cli.py ask "which interviews do I have coming up?"
 ```
 
 One brief a day: the first pass that runs writes it and later passes skip,
-so a Mac asleep at 06:00 still gets one at 18:00. The agent runs on Claude —
+so a Mac asleep at 06:00 still gets one at 12:00. The agent runs on Claude —
 the `claude` CLI with this project's MCP server attached, or the API with
 the same tools in-process.
 
@@ -619,6 +619,27 @@ run lists every draft that has one. The scheduled pass (`watch`) runs it each
 time, and a macOS notification says when drafts are waiting. Mail already
 judged is recorded in `data/reply_drafts.json`, so deleting a draft you did
 not want does not bring it back.
+
+## New postings on your phone
+
+```bash
+python cli.py push-test                     # make an ntfy topic, send one test push
+python cli.py job-feed --dry-run            # what would be pushed, nothing sent
+python cli.py startups                      # hiring startups' open roles, ranked
+python cli.py install-feed --load           # run job-feed every 30 minutes
+```
+
+`job-feed` reads the LinkedIn and Handshake job-alert mail already in your
+inbox, drops what is on the sheet, already pushed, senior or an internship,
+ranks the rest with the same fit score that picks applications to research,
+and pushes the best few to your phone through [ntfy](https://ntfy.sh), each
+opening the posting when tapped. With `--startups` it adds the job boards of
+hiring YC startups, and of any firm added with `startups --add`, read from
+the public Greenhouse, Ashby and Lever JSON every six hours. A posting in one
+of the places in `JOB_PLACES` (in `.env`) ranks higher; unset, only remote
+roles do. The ntfy topic in `NTFY_TOPIC` is the only secret, and a link that
+still carries a sign-in token is never pushed. Nothing here applies or
+writes the sheet.
 
 ## Following up
 

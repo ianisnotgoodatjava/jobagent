@@ -135,7 +135,7 @@ class TestInstall:
         assert job["ProgramArguments"] == ["/bin/bash", "/repo/run_auto.sh"]
         assert job["StandardErrorPath"] == "/home/me/.jobagent/logs/launchd-stderr.log"
         assert job["EnvironmentVariables"] == {"JOBAGENT_PYTHON": "/venv/bin/python"}
-        assert [t["Hour"] for t in job["StartCalendarInterval"]] == [6, 18, 23]
+        assert [t["Hour"] for t in job["StartCalendarInterval"]] == [6, 12, 17]
         assert launchd.PLACEHOLDER.encode() not in out
 
     def test_the_label_is_the_one_gitignore_expects(self):

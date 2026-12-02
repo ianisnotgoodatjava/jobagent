@@ -23,13 +23,13 @@
 		</dict>
 		<dict>
 			<key>Hour</key>
-			<integer>18</integer>
+			<integer>12</integer>
 			<key>Minute</key>
 			<integer>0</integer>
 		</dict>
 		<dict>
 			<key>Hour</key>
-			<integer>23</integer>
+			<integer>17</integer>
 			<key>Minute</key>
 			<integer>0</integer>
 		</dict>

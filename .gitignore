@@ -76,3 +76,5 @@ resume_bank*.json
 !resume_bank.example.json
 *.pkl
 *.pickle
+# jobfeed.plist.example's filled-in copy, as for the tracker's.
+com.*.jobfeed.plist

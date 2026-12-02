@@ -44,9 +44,11 @@ def run(days_back: int = 14, limit: int = 3, min_fit: float = 2.0,
         deep: bool | None = None, common_ground: bool = True) -> None:
     # The maintenance sweeps re-read the whole mailbox and cost minutes.
     # Running them on every pass would triple the work for changes that
-    # only accumulate slowly, so they run once a day, on the late pass.
+    # only accumulate slowly, so they run once a day, on the last pass:
+    # 17:00 (from 2026-12-01; it was 23:00 before). A run that fires late,
+    # on a Mac that slept through 17:00, still counts as the last pass.
     if deep is None:
-        deep = datetime.datetime.now().hour >= 22
+        deep = datetime.datetime.now().hour >= 17
     step = auto_pipeline._step  # same retry-then-skip behaviour as the nightly run
 
     print("=" * 68)

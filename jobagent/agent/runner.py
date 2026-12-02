@@ -9,7 +9,7 @@ and leave a brief.
 
 The brief lands in logs/briefs/, one per day: the first pass of the day
 writes it and later passes skip, so a Mac that slept through 06:00 still
-gets one from the 18:00 run. A macOS notification says it is there.
+gets one from the 12:00 run. A macOS notification says it is there.
 
 Which model drives it is sources/llm.py's call. The loop needs tools, so it
 runs on Claude -- the CLI (a subscription) with this project's MCP server

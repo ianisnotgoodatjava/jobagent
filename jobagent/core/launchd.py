@@ -2,7 +2,7 @@
 
 jobtracker.plist.example is the template. It used to be filled in by hand,
 with a sed line from the README. `jobagent install` fills it in here from
-the template, which stays the one place the schedule (06:00, 18:00, 23:00)
+the template, which stays the one place the schedule (06:00, 12:00, 17:00)
 is written down.
 
 Pure: text in, text out. Reading the template, writing the result and
@@ -19,6 +19,11 @@ def label(user: str) -> str:
     """com.<user>.jobtracker. The .gitignore expects this name for the
     filled-in copy, and so does any job already loaded under it."""
     return f"com.{re.sub(r'[^A-Za-z0-9-]', '-', user) or 'user'}.jobtracker"
+
+
+def feed_label(user: str) -> str:
+    """com.<user>.jobfeed: the half-hourly job-alert push (run_feed.sh)."""
+    return label(user).rsplit(".", 1)[0] + ".jobfeed"
 
 
 def render(template: bytes, checkout: str, home: str, name: str,

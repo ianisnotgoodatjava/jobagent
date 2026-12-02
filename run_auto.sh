@@ -1,5 +1,5 @@
 #!/bin/bash
-# The one scheduled run: 06:00, 18:00 and 23:00.
+# The one scheduled run: 06:00, 12:00 and 17:00.
 #
 # There used to be two launchd jobs calling two entry points, and they were
 # substantially the same program. `auto` and `watch` both scanned Gmail for
@@ -31,7 +31,7 @@ LOG="logs/auto-$(date +%Y-%m-%d).log"
   # applications still without a draft, drafts any follow-ups that are due
   # (unsent, like everything else), and writes the day's brief to
   # logs/briefs/. Once a day -- the first pass that runs writes it and the
-  # later ones skip, so a Mac asleep at 06:00 still gets one at 18:00.
+  # later ones skip, so a Mac asleep at 06:00 still gets one at 12:00.
   "$PYTHON" -u "$HERE/cli.py" agent
   echo
 } >> "$LOG" 2>&1
