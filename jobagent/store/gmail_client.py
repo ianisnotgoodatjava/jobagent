@@ -307,7 +307,8 @@ def get_thread(thread_id: str, include_body: bool = True) -> list[dict]:
         lambda: svc.users().threads().get(
             userId="me", id=thread_id,
             format="full" if include_body else "metadata",
-            metadataHeaders=["Subject", "From", "To", "Date", "Message-ID"],
+            metadataHeaders=["Subject", "From", "To", "Date", "Message-ID"]
+            + list(_EXTRA_THREAD_HEADERS),
         ).execute()
     )
     if thread is None:
@@ -316,6 +317,7 @@ def get_thread(thread_id: str, include_body: bool = True) -> list[dict]:
     messages = []
     for full in thread.get("messages", []):
         headers = {h["name"]: h["value"] for h in full["payload"].get("headers", [])}
+        lowered = {k.lower(): v for k, v in headers.items()}
         entry = {
             "id": full["id"],
             "threadId": thread_id,
@@ -330,11 +332,20 @@ def get_thread(thread_id: str, include_body: bool = True) -> list[dict]:
             # Drafts sit in the thread as messages carrying the DRAFT label;
             # without this a caller cannot tell a sent reply from a pending one.
             "labels": full.get("labelIds", []),
+            # What tells a person's mail from a list's or a machine's, and
+            # where a reply should go. reply_labels.is_automatic reads these.
+            "headers": {h: lowered[h.lower()] for h in _EXTRA_THREAD_HEADERS
+                        if h.lower() in lowered},
         }
         if include_body:
             entry["body"] = _extract_body(full["payload"])
         messages.append(entry)
     return messages
+
+
+_EXTRA_THREAD_HEADERS = ("Reply-To", "Cc", "List-Unsubscribe", "List-Id",
+                         "Precedence", "Auto-Submitted", "X-Autoreply",
+                         "X-Autorespond")
 
 
 def _extract_body(payload: dict) -> str:

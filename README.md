@@ -602,6 +602,24 @@ role. With no model you still get the LinkedIn and web searches. LinkedIn is
 only linked to, never fetched. Findings go to `data/common_ground.json`,
 outside the repository, so real people's names stay out of it.
 
+## Answering important mail
+
+```bash
+python cli.py draft-replies                 # what may want a reply, nothing written
+python cli.py draft-replies --draft         # draft a reply under each one
+```
+
+Looks at the last week of your inbox for mail from a person that asks you
+something, invites you to interview, or that Gmail marked important. The
+model decides whether it needs an answer at all (a rejection or a polite
+sign-off does not) and writes one under the thread, as an unsent draft. It
+never invents availability, figures or commitments: where only you know the
+answer, the draft has a gap like `[[two or three times that work]]`, and the
+run lists every draft that has one. The scheduled pass (`watch`) runs it each
+time, and a macOS notification says when drafts are waiting. Mail already
+judged is recorded in `data/reply_drafts.json`, so deleting a draft you did
+not want does not bring it back.
+
 ## Following up
 
 ```bash

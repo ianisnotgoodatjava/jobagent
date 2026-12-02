@@ -172,10 +172,37 @@ _CONDITIONAL_LEAD_RE = re.compile(
 )
 
 # "we are unable to offer you an interview", "will not be moving you forward to
-# speak with the team" — the phrase is present but negated.
+# speak with the team" — the phrase is present but negated. "past the" is a
+# director's "we are currently past the initial interview phase", which read
+# as an invite and set the row to interviewing on the day the firm said no.
 _NEGATED_LEAD_RE = re.compile(
-    r"\b(not|n't|unable to|decline|regret that we (cannot|can't)|without)\b[^.]{0,45}$", re.I
+    r"\b(not|n't|unable to|decline|regret that we (cannot|can't)|without)\b[^.]{0,45}$"
+    r"|\bpast (the |our |that )?$",
+    re.I,
 )
+
+# The hypothetical can follow the phrase as well as lead it. One firm's
+# confirmation said "we will contact you to schedule an interview if your
+# background is a match", and the row became interview-rejected when the
+# rejection arrived a day later. Only the screening conditions count: a real
+# invite says "a call if you're still interested", which this must not touch.
+_CONDITIONAL_TAIL_RE = re.compile(
+    r"^[^.]{0,40}\b(if|should|once|when)\b\s+"
+    r"(your (background|qualifications|experience|profile|skills|application)"
+    r"|you are (selected|shortlisted|a (good )?(match|fit))|selected|shortlisted"
+    r"|we (feel|decide|determine|believe))",
+    re.I,
+)
+
+# The tracker's own notification, which it mails to you. It quotes the very
+# phrases it found ("your note 'thank you for your time earlier'") beside the
+# company, so reading it back as one of your sent notes made each flag prove
+# itself: a coffee chat became an interview this way.
+TRACKER_SUBJECT_PREFIX = "[job tracker]"
+
+
+def is_tracker_mail(msg: dict) -> bool:
+    return (msg.get("subject") or "").strip().lower().startswith(TRACKER_SUBJECT_PREFIX)
 
 # Machine senders can invite you to an interview, but they never prove one
 # happened, and they are never a networking "connection".
@@ -206,7 +233,10 @@ def _find_phrase(text: str, phrases: list[str]) -> str | None:
         idx = text.find(phrase)
         while idx >= 0:
             lead = text[max(0, idx - 70):idx]
-            if not _CONDITIONAL_LEAD_RE.search(lead) and not _NEGATED_LEAD_RE.search(lead):
+            tail = text[idx + len(phrase):idx + len(phrase) + 60]
+            if (not _CONDITIONAL_LEAD_RE.search(lead)
+                    and not _NEGATED_LEAD_RE.search(lead)
+                    and not _CONDITIONAL_TAIL_RE.search(tail)):
                 return phrase
             idx = text.find(phrase, idx + 1)
     return None
@@ -228,9 +258,15 @@ def invite_evidence(msg: dict) -> str | None:
     Automated senders are excluded: an ATS 'we may invite you to interview'
     blast is not an invitation.
     """
-    if is_automated(msg.get("from", ""), msg.get("subject", "")):
+    if is_automated(msg.get("from", ""), msg.get("subject", "")) or is_tracker_mail(msg):
         return None
-    return _find_phrase(plain_text(msg.get("body", "")), INTERVIEW_INVITE_PHRASES)
+    text = plain_text(msg.get("body", ""))
+    if _BULK_RE.search(text):
+        return None
+    phrases = INTERVIEW_INVITE_PHRASES
+    if is_networking_thread(msg):
+        phrases = [p for p in phrases if _EXPLICIT_INVITE_RE.search(p)]
+    return _find_phrase(text, phrases)
 
 
 # Your cold-outreach threads all carry this subject shape, and the thank-you
@@ -240,9 +276,28 @@ def invite_evidence(msg: dict) -> str | None:
 # Network=TRUE, but not an interview for the role.
 _NETWORKING_SUBJECT_RE = re.compile(
     r"(inquiring about|informational|coffee chat|quick question|reaching out|"
-    r"introduction|intro call|networking|would love to learn|picking your brain)",
+    r"introduction|intro call|networking|would love to learn|picking your brain|"
+    # The outreach subjects actually in use, and the calendar titles their
+    # calls get: "Recent Graduate Interested in Energy Markets at ...",
+    # "Pat's Inquiries to Environmental Markets Trading at Northwind",
+    # "Pat and Ana catch-up". The list had only "inquiring about", so two
+    # coffee chats counted as interviews.
+    r"graduate (inquiring|interested)|\binquir(y|ies)\b|catch[- ]up|coffee)",
     re.I,
 )
+
+# Invite wording that names an interview outright. In one of your outreach
+# threads only these still count; the softer scheduling language below them in
+# INTERVIEW_INVITE_PHRASES ("would like to schedule", "let me know your
+# availability", "brief call") is exactly how a coffee chat gets arranged, and
+# it set a row to interviewing off a networking call.
+_EXPLICIT_INVITE_RE = re.compile(r"interview|phone screen|screening call")
+
+# Bulk mail never invites anyone. A staffing agency's "Book your Job
+# Preview" campaign comes from an ordinary admin@ address, so the automated-
+# sender test passes it, and its "learn more about you" made the row an
+# interview. A person writing to you does not put an unsubscribe link in it.
+_BULK_RE = re.compile(r"\bunsubscribe\b", re.I)
 
 def is_networking_thread(msg: dict) -> bool:
     """True when this thread is your own cold outreach, not an application."""
@@ -282,7 +337,7 @@ def self_interview_evidence(msg: dict) -> str | None:
     interviews that never happened. Networking notes still set Network=TRUE
     via self_networking_evidence(); they just never move Status.
     """
-    if not _is_from_me(msg) or is_networking_thread(msg):
+    if not _is_from_me(msg) or is_networking_thread(msg) or is_tracker_mail(msg):
         return None
     return _self_note_evidence(msg)
 
@@ -293,7 +348,7 @@ def self_networking_evidence(msg: dict) -> str | None:
     Used for the Network column, which asks only whether the outreach
     connected — it stays true for a coffee chat that led nowhere.
     """
-    if not _is_from_me(msg):
+    if not _is_from_me(msg) or is_tracker_mail(msg):
         return None
     return _self_note_evidence(msg)
 
