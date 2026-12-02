@@ -83,6 +83,9 @@ FILES = {e.name: e for e in (
     # SOURCE -----------------------------------------------------------------
     Entry("corrections", "corrections.json", SOURCE,
           "statuses and fields you overruled; scanners must not re-derive them"),
+    Entry("startup_boards", "startup_boards.json", SOURCE,
+          "startups added by hand to the startup search, with any board "
+          "named for them"),
     Entry("company_aliases", "company_aliases.json", SOURCE,
           "names you corrected a company away from, so its mail still matches"),
     # LEDGER -----------------------------------------------------------------
@@ -92,6 +95,8 @@ FILES = {e.name: e for e in (
           "drafts already written, so none is written twice"),
     Entry("notified", "notified.json", LEDGER,
           "reach-outs already reported, so no reminder repeats"),
+    Entry("pushed_jobs", "pushed_jobs.json", LEDGER,
+          "alert postings already weighed for a phone push, so none repeats"),
     Entry("reply_drafts", "reply_drafts.json", LEDGER,
           "inbox mail already judged for a reply, so none is drafted twice"),
     Entry("rejection_claims", "rejection_claims.json", LEDGER,
@@ -126,6 +131,10 @@ FILES = {e.name: e for e in (
           "people read off firms' own websites, 14 days"),
     Entry("ror_names", "ror_names.json", CACHE,
           "each school's other names and acronyms from ROR (CC0), asked once"),
+    Entry("startup_index", "startup_index.json", CACHE,
+          "which job board each watched startup posts on, 30 days"),
+    Entry("startup_postings", "startup_postings.json", CACHE,
+          "every posting on the startup boards, 6 hours"),
     Entry("enriched", "enriched.json", CACHE,
           "posting links already fetched, so dead ones are not re-fetched"),
 )}

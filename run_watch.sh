@@ -1,5 +1,5 @@
 #!/bin/bash
-# Fired by launchd at 06:00, 18:00 and 23:00 local (Eastern) time. Absolute
+# Fired by launchd at 06:00, 12:00 and 17:00 local (Eastern) time. Absolute
 # paths throughout: launchd starts with a bare environment and no working
 # directory.
 cd "$(dirname "$0")" || exit 1
@@ -8,7 +8,7 @@ LOG="logs/watch-$(date +%Y-%m-%d).log"
 {
   echo "===== $(date) ====="
   # --limit 8: each application researched gets up to three contacts and
-  # three drafts, so this is up to 24 drafted emails per pass. The 23:00 run
+  # three drafts, so this is up to 24 drafted emails per pass. The 17:00 run
   # additionally does the daily maintenance sweeps (watch decides by hour).
   ./venv/bin/python -u cli.py watch --days 14 --limit 8
   echo

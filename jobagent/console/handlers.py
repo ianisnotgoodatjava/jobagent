@@ -350,6 +350,43 @@ def cmd_find_jobs(args):
                    skip_tracked_companies=args.new_companies_only)
 
 
+def cmd_job_feed(args):
+    from jobagent.flows import job_feed
+    job_feed.run(hours=args.hours, min_fit=args.min_fit,
+                 max_push=args.max_push, dry_run=args.dry_run,
+                 startups=args.startups)
+
+
+def cmd_startups(args):
+    from jobagent.flows import job_feed
+    if args.add:
+        job_feed.add_startups(args.add)
+    job_feed.startups(min_fit=args.min_fit, limit=args.limit,
+                      any_industry=args.any_industry, refresh=args.refresh,
+                      new_firms_only=args.new_companies_only,
+                      show_boards=args.boards)
+
+
+def cmd_push_test(args):
+    import os
+    from jobagent.store import push
+    if not push.configured():
+        topic = push.new_topic()
+        env = home.file(".env")
+        with open(env, "a", encoding="utf-8") as f:
+            f.write("\n# Phone notifications (jobagent job-feed). The topic is "
+                    "the only secret:\n# keep it out of anything shared.\n"
+                    f"NTFY_TOPIC={topic}\n")
+        os.environ["NTFY_TOPIC"] = topic
+        print(f"Made a topic and saved it to {env}.")
+    print(f"\nIn the ntfy app: + -> Subscribe to topic -> {push.topic()}"
+          f"\n(server {push.server()})\n")
+    ok = push.send("jobagent is connected",
+                   "Job alerts that fit will arrive here.",
+                   tags=["white_check_mark"])
+    print("Test push sent." if ok else "Test push NOT sent; see above.")
+
+
 def cmd_watch(args):
     from jobagent.flows import watch
     watch.run(days_back=args.days, limit=args.limit, min_fit=args.min_fit,
@@ -472,10 +509,48 @@ def cmd_install(args):
             with open(dest, "wb") as f:
                 f.write(job)
             subprocess.run(["launchctl", "load", dest], check=True)
-            print(f"Loaded {dest}: it runs at 06:00, 18:00 and 23:00.")
+            print(f"Loaded {dest}: it runs at 06:00, 12:00 and 17:00.")
         else:
             print("Not loaded. To schedule it:  jobagent install --load")
     _print_registration()
+
+
+def cmd_install_feed(args):
+    import getpass
+    import os
+    import subprocess
+    import sys
+    from jobagent.core import launchd
+
+    root, here = home.checkout(), home.home()
+    if not root:
+        raise SystemExit("run_feed.sh is in a source checkout, and this "
+                         "install has none.")
+    env = {}
+    if os.environ.get(home.ENV):
+        env[home.ENV] = here
+    if os.path.realpath(sys.prefix) != os.path.realpath(
+            os.path.join(root, "venv")):
+        env["JOBAGENT_PYTHON"] = sys.executable
+    name = launchd.feed_label(getpass.getuser())
+    with open(os.path.join(root, "jobfeed.plist.example"), "rb") as f:
+        job = launchd.render(f.read(), root, here, name, env)
+    target = os.path.join(here, f"{name}.plist")
+    os.makedirs(os.path.join(here, "logs"), exist_ok=True)
+    with open(target, "wb") as f:
+        f.write(job)
+    print(f"Wrote {target}")
+    if not args.load:
+        print("Not loaded. To schedule it:  jobagent install-feed --load")
+        return
+    agents = os.path.expanduser("~/Library/LaunchAgents")
+    dest = os.path.join(agents, f"{name}.plist")
+    os.makedirs(agents, exist_ok=True)
+    subprocess.run(["launchctl", "unload", dest], capture_output=True)
+    with open(dest, "wb") as f:
+        f.write(job)
+    subprocess.run(["launchctl", "load", dest], check=True)
+    print(f"Loaded {dest}: job-feed runs every 30 minutes, 07:00 to midnight.")
 
 
 def _print_registration():

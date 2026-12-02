@@ -40,13 +40,14 @@ LAYOUT = {
              "shared_traits", "email_text", "posting_target", "desk_match", "bio_facts", "affinity",
              "storage", "home", "launchd", "skills", "us_holidays", "beta_rates"],
     # store: everything that touches the network or disk state
-    "store": ["google_auth", "gmail_client", "sheets", "calendar_client", "notify"],
+    "store": ["google_auth", "gmail_client", "sheets", "calendar_client", "notify",
+              "push"],
     # sources: reading the outside world into domain objects
     "sources": ["app_scanner", "rejection_scanner", "reply_scanner", "link_finder",
                 "apply_capture", "confirmation_corpus", "muse", "claude_api",
                 "claude_cli", "llm", "job_finder", "interview_signals",
                 "interview_calendar", "interview_model", "rejection_model", "ror",
-                "status_reader"],
+                "status_reader", "job_alerts", "startup_boards"],
     # people: who to contact and at what address
     "people": ["people_finder", "edgar_finder", "team_pages", "people_search",
                "sourcing", "contact_finder", "contact_policy", "address_book",
@@ -70,7 +71,7 @@ LAYOUT = {
               "cover_letter", "prep_package", "resume_pdf", "setup_wizard",
               "tailor"],
     # flows: orchestration only
-    "flows": ["auto_pipeline", "watch"],
+    "flows": ["auto_pipeline", "watch", "job_feed"],
     # agent: a model with this project's functions as tools. toolbox is the
     # whole of what it may touch; mcp_server exposes that over MCP; runner is
     # the scheduled pass and the brief.
