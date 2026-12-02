@@ -154,17 +154,19 @@ class BioFacts(unittest.TestCase):
 
 
 class Affinity(unittest.TestCase):
-    ME = {"schools": ["New York University, College of Arts & Science"],
-          "employers": ["Bank Example"], "languages": ["Mandarin"]}
+    # A school that goes by another name: the alias table maps "Wharton"
+    # onto Penn, so the shared-school test runs through the alias path.
+    ME = {"schools": ["University of Pennsylvania"],
+          "employers": ["Bank Example"], "languages": ["Portuguese"]}
 
     def test_same_employer_ignores_legal_names(self):
         self.assertTrue(affinity.same_employer("QUENWORTH, SELFORD & CO.", "Quenworth Selford"))
         self.assertFalse(affinity.same_employer("Bank of Wenmere", "Bank Example"))
 
     def test_shared_school_employer_and_language(self):
-        person = {"education": [{"school": "NYU Stern"}],
+        person = {"education": [{"school": "Wharton School"}],
                   "employment": [{"firm": "BANK EXAMPLE SECURITIES INC."}],
-                  "languages": ["Mandarin"]}
+                  "languages": ["Portuguese"]}
         total, why = affinity.score(person, self.ME)
         self.assertEqual(total, affinity.SCHOOL_WEIGHT + affinity.EMPLOYER_WEIGHT
                          + affinity.LANGUAGE_WEIGHT)
@@ -176,11 +178,11 @@ class Affinity(unittest.TestCase):
 
     def test_profile_from_resume_shape(self):
         me = affinity.me_from_resume({
-            "profile": {"education": {"school": "New York University"},
-                        "languages": ["English (native)", "Mandarin (native)"]},
+            "profile": {"education": {"school": "University of Pennsylvania"},
+                        "languages": ["English (native)", "Portuguese (native)"]},
             "experience": [{"company": "Firm A"}, {"company": "Firm A"}]})
-        self.assertEqual(me, {"schools": ["New York University"],
-                              "employers": ["Firm A"], "languages": ["Mandarin"]})
+        self.assertEqual(me, {"schools": ["University of Pennsylvania"],
+                              "employers": ["Firm A"], "languages": ["Portuguese"]})
 
 
 class Ranking(unittest.TestCase):

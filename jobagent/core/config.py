@@ -84,6 +84,13 @@ HEADERS = [
     "Required Skills & Experience",
     "Posted",
     "Contact",
+    # Who the people database suggests approaching, which is not the same
+    # question as "Contact". Contact is the person on this application --
+    # someone actually spoken to, or someone a draft was made for -- and
+    # stage_drafts and network_audit both leave a filled Contact alone. A
+    # researched candidate written there would mask a real exchange, so the
+    # research gets its own column.
+    "Who to contact",
 ]
 
 # What a fresh sheet gets: same order, better names.
