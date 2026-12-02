@@ -137,6 +137,9 @@ DIRS = {
     "briefs": os.path.join(CACHE_DIR, "briefs"),
     "agent": os.path.join(CACHE_DIR, "agent"),
     "backups": os.path.join(DATA_DIR, "backups"),
+    # Every Gmail draft the tool deletes, saved whole first. In data/, not
+    # logs/: a deleted draft cannot be fetched again, so this is the only copy.
+    "drafts_deleted": os.path.join(DATA_DIR, "drafts-deleted"),
 }
 
 

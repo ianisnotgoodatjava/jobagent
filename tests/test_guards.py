@@ -13,9 +13,12 @@ that reached main anyway:
     one that was observed going wrong on real data, not an invented example.
 """
 
+import json
 import os
 import subprocess
 import sys
+
+import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -456,3 +459,78 @@ class TestReadmeMatchesTheCLI:
                 if flag not in help_text:
                     problems.append(f"{command} {flag}")
         assert not problems, f"README uses flags these commands lack: {problems}"
+
+
+class TestDeletedDraftsAreKept:
+    """A deleted Gmail draft cannot be fetched again, so it is saved first.
+
+    On 2026-11-30 drafts vanished from Drafts and nothing recorded what they
+    had been: neither cleanup-drafts nor prune-repeat-contacts kept a copy.
+    """
+
+    class _Svc:
+        def __init__(self, raw: bytes):
+            self.raw, self.deleted = raw, []
+
+        def users(self):
+            return self
+
+        def drafts(self):
+            return self
+
+        def get(self, userId, id, format):
+            import base64
+
+            class _Req:
+                def execute(_):
+                    return {"id": id, "message": {
+                        "raw": base64.urlsafe_b64encode(self.raw).decode()}}
+            return _Req()
+
+        def delete(self, userId, id):
+            svc = self
+
+            class _Req:
+                def execute(_):
+                    svc.deleted.append(id)
+            return _Req()
+
+    RAW = (b"To: jane.doe@example.com\r\nSubject: Hello there\r\n\r\n"
+           b"Body text\r\n")
+
+    def test_saved_before_it_is_deleted(self, tmp_path):
+        from jobagent.store import gmail_client
+        svc = self._Svc(self.RAW)
+        saved = gmail_client.delete_draft("d1", "test", svc=svc,
+                                          folder=str(tmp_path))
+        with open(saved, "rb") as fh:
+            assert fh.read() == self.RAW
+        index = json.load(open(tmp_path / "_index.json"))
+        assert index[0]["to"] == "jane.doe@example.com"
+        assert index[0]["subject"] == "Hello there"
+        assert svc.deleted == ["d1"]
+
+    def test_not_deleted_when_the_copy_fails(self, tmp_path):
+        from jobagent.store import gmail_client
+        svc = self._Svc(self.RAW)
+        blocker = tmp_path / "not-a-folder"
+        blocker.write_text("x")
+        with pytest.raises(OSError):
+            gmail_client.delete_draft("d1", "test", svc=svc,
+                                      folder=str(blocker / "sub"))
+        assert svc.deleted == []
+
+    def test_every_delete_goes_through_delete_draft(self):
+        offenders = []
+        for folder, _, files in os.walk(os.path.join(ROOT, "jobagent")):
+            for name in files:
+                if not name.endswith(".py"):
+                    continue
+                path = os.path.join(folder, name)
+                text = open(path, encoding="utf-8").read()
+                count = text.count("drafts().delete(")
+                if name == "gmail_client.py":
+                    count -= 1
+                if count:
+                    offenders.append(os.path.relpath(path, ROOT))
+        assert offenders == []

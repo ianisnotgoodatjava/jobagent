@@ -177,8 +177,8 @@ def sweep(dry_run: bool = True, days: int = DEFAULT_WINDOW_DAYS) -> int:
         verb = "would delete" if dry_run else "deleted"
         print(f"  {verb} {address[:34]:34s} last emailed {when}")
         if not dry_run:
-            gmail_client._service().users().drafts().delete(
-                userId="me", id=draft["id"]).execute()
+            gmail_client.delete_draft(
+                draft["id"], f"prune-repeat-contacts: {address} last emailed {when}")
 
     print(f"\n{'Would remove' if dry_run else 'Removed'} {len(doomed)} "
           f"repeat-introduction draft(s) from the last {days} days.")

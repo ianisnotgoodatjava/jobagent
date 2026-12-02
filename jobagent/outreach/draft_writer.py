@@ -373,6 +373,10 @@ def run(create_drafts: bool = False, contacts_file: str = CONTACTS_FILE) -> None
             print(f"  {key}: no application on the sheet — skipped")
             continue
         row = entry[1]
+        if not status_mod.worth_outreach(row):
+            print(f"  {key}: nothing open from the last "
+                  f"{status_mod.outreach_max_age_days()} days — skipped")
+            continue
         # The subject is always derived from the row resolved right now, never
         # read back from the contacts file. A stored subject was written
         # against whatever the sheet looked like that day, and this file

@@ -149,7 +149,7 @@ def run(last: int = 50, per_company: int = MAX_PER_COMPANY,
     rows = sorted(sheets.list_rows(),
                   key=lambda r: parse_date(r.get("Applied Draes", ""))
                   or datetime.date.min)[-last:]
-    open_rows = [r for r in rows if status_mod.is_open(r.get("Status", ""))
+    open_rows = [r for r in rows if status_mod.worth_outreach(r)
                  and (parse_date(r.get("Applied Draes", ""))
                       or datetime.date.min) >= datetime.date(2026, 1, 1)]
 

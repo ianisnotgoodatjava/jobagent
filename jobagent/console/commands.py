@@ -706,7 +706,7 @@ COMMANDS = [
     ),
     Command(
         'cleanup-drafts', 'draft',
-        'Delete outreach drafts for applications that were rejected',
+        'Delete outreach drafts for firms that rejected you or were applied to over ~3 months ago',
         "jobagent.console.handlers:cmd_cleanup_drafts",
         args=(
             A('--dry-run', action="store_true"),
