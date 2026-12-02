@@ -292,9 +292,15 @@ def write(row: dict, contacts: list[dict], out_dir: str = OUT_DIR,
           existing: set | None = None) -> list[str]:
     """Writes one file per contact, and optionally the Gmail drafts."""
     os.makedirs(out_dir, exist_ok=True)
-    from jobagent.outreach import batch_outreach
+    from jobagent.outreach import batch_outreach, send_timing
     slug = batch_outreach._slug(row.get("Company", ""))
     written = []
+    # When to press Send. Advice in the file only: the draft itself is never
+    # scheduled or sent by anything here.
+    try:
+        send = send_timing.send_line()
+    except Exception as exc:
+        send = f"unavailable ({type(exc).__name__})"
 
     for n, c in enumerate(contacts, 1):
         note = _address_note(c["email"])
@@ -321,6 +327,7 @@ def write(row: dict, contacts: list[dict], out_dir: str = OUT_DIR,
                 f"Role:      {row.get('Position')}\n"
                 f"Job link:  {row.get('Job Link') or 'unknown'}\n"
                 f"Subject:   {c['subject']}\n"
+                f"Send:      {send}\n"
                 f"\n{'-' * 72}\n{body}{'-' * 72}\n")
         written.append(path)
 
@@ -408,3 +415,6 @@ def run(create_drafts: bool = False, contacts_file: str = CONTACTS_FILE) -> None
         print("Also created as unsent Gmail drafts.")
     else:
         print("Files only. Re-run with create_drafts=True to put them in Gmail.")
+    if total:
+        from jobagent.outreach import send_timing
+        send_timing.announce()

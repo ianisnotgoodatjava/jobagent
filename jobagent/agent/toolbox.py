@@ -303,8 +303,16 @@ def drafts_waiting(limit: int = 40) -> dict:
 
     drafts = gmail_client.draft_headers()
     recent = sorted(drafts, key=when, reverse=True)
+    from jobagent.outreach import send_timing
+    try:
+        send = send_timing.send_line()
+    except Exception as exc:
+        send = f"unavailable ({type(exc).__name__})"
     return {"count": len(drafts),
             "count_from_2026": sum(when(d) >= CUTOFF for d in drafts),
+            # When he should press Send on them. Advice only: no draft is
+            # ever scheduled or sent.
+            "send_window": send,
             "drafts": [{"to": d.get("to", ""), "subject": d.get("subject", ""),
                         "date": when(d).isoformat()} for d in recent[:limit]]}
 

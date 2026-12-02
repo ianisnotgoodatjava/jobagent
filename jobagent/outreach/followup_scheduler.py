@@ -217,6 +217,8 @@ def run(min_age_days: int | None = None, max_age_days: int = 30,
         print(f"  drafted -> {c['to'][:44]}  ({len(body.split())} words)")
 
     print("\nDrafts are in Gmail under the original threads. Nothing was sent.")
+    from jobagent.outreach import send_timing
+    send_timing.announce()
 
 
 def draft_one(cand: dict) -> str:

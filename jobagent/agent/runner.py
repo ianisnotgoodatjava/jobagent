@@ -70,7 +70,8 @@ sections:
 answer (who, what they asked, how many days ago), interviews, anything with a \
 deadline. Sheet row where there is one. If nothing is waiting, one line saying so.
 **Ready to send** -- drafts you created this pass (to whom, which row), then \
-how many other drafts are waiting.
+how many other drafts are waiting, then when to send them: the send_window \
+from drafts_waiting, as given.
 **Pipeline** -- one line: counts by status, applications in the last 14 days.
 **Flags** -- junk or duplicate rows, research that found nobody, refusals, \
 failed tools. Leave the section out if there are none."""

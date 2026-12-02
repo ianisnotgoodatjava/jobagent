@@ -11,6 +11,18 @@ him and is not a bounce or an auto-reply ("Automatic reply", "Out of office").
 His own addresses come from OWN_EMAIL in .env. Read-only against Gmail;
 cached in logs/outreach_replies.json, so after the first run only new emails
 cost a request.
+
+An auto-reply does not always say so in its subject. Exchange sends "Re:
+<his subject>" with "I am out of the office until..." as the whole message,
+and a subject-only test counted those as people answering. So when the
+caller has them, the auto-reply headers (Auto-Submitted, X-Autoreply,
+Precedence) and the opening of the message are read too, and a "no longer
+with the firm" notice is kept apart as `gone`: the email reached nobody, so
+it belongs with the bounces, outside any reply rate.
+
+`from_recipient` says whether the answer came from the person written to (or
+someone at their firm answering for them) rather than a stranger on the
+thread; reply_ledger reports both.
 """
 
 import os
@@ -23,9 +35,43 @@ from jobagent.core import storage
 CACHE = storage.location("outreach_replies")
 
 _BOUNCE = re.compile(r"(?i)mailer-daemon|postmaster|mail delivery (subsystem|system)")
+# The mail server saying it is still trying, not that it gave up: "Warning:
+# could not send message for past 4 hours", "Delivery Status Notification
+# (Delay)". The email may well have arrived after it.
+_DELAY = re.compile(r"(?i)^warning:|\(delay\)|delivery (has been )?delayed")
 _AUTO = re.compile(
     r"(?i)^(automatic reply|auto(matic)?[- ]?reply|out of (the )?office|ooo\b|"
     r"autoreply|away from|undeliverable|delivery status)")
+# The opening of an auto-reply whose subject is just "Re: ...". Anchored to
+# the first sentence or two, because a person can write "I'm out of the
+# office this week, but happy to talk after" and that is a reply.
+_AUTO_TEXT = re.compile(
+    r"(?i)^\W*(thank you for (your|the) (e-?mail|message|note)[.,!]?\s*)?"
+    r"(i\s*(am|'m|’m|will be)\s+(currently\s+)?(out of (the )?office|away|"
+    r"on (annual |parental |maternity |paternity |medical )?leave|travel+ing|"
+    r"out (on|of)|ooo|unavailable|no longer)|"
+    r"this is an automat|automatic reply|auto-?reply|"
+    r"please note (that )?(i|this mailbox)|this (mailbox|email address) is no longer)")
+_GONE_TEXT = re.compile(
+    r"(?i)\b(no longer (with|at|employed|works?|monitored|in use|active)|"
+    r"(has|have) left (the )?(firm|company|organi[sz]ation|bank)|"
+    r"is no longer (with|at)|mailbox is (no longer|not) (being )?monitored)")
+_AUTO_HEADERS = ("auto-submitted", "x-autoreply", "x-autorespond", "precedence")
+
+
+def is_automatic(message: dict) -> bool:
+    """Whether a message is a machine's answer, from subject, headers or text."""
+    if _AUTO.search((message.get("subject") or "").strip()):
+        return True
+    head = {k.lower(): (v or "").lower()
+            for k, v in (message.get("headers") or {}).items()}
+    if head.get("auto-submitted", "no") not in ("", "no"):
+        return True
+    if head.get("x-autoreply") or head.get("x-autorespond"):
+        return True
+    if head.get("precedence") in ("auto_reply", "bulk", "junk", "list"):
+        return True
+    return bool(_AUTO_TEXT.search((message.get("snippet") or "")[:200]))
 
 
 def _own_addresses() -> set:
@@ -42,28 +88,47 @@ def _address(header: str) -> str:
     return m.group(0).lower() if m else ""
 
 
-def read_thread(messages: list[dict], sent_id: str, own: set) -> dict:
-    """{replied, replied_on, bounced} from a thread's message headers.
+def read_thread(messages: list[dict], sent_id: str, own: set,
+                recipients: set | None = None) -> dict:
+    """{replied, replied_on, bounced, ...} from a thread's message headers.
 
-    `messages` are {id, internalDate, from, subject, date}; only messages
-    after the sent one count.
+    `messages` are {id, internalDate, from, subject, date}, optionally with
+    `snippet` and `headers` (a dict) for the auto-reply test; only messages
+    after the sent one count. `recipients` are the addresses it went to.
     """
     sent = next((m for m in messages if m["id"] == sent_id), None)
     after = int(sent["internalDate"]) if sent else 0
-    out = {"replied": False, "replied_on": "", "bounced": False}
+    out = {"replied": False, "replied_on": "", "bounced": False,
+           "gone": False, "auto_replied": False, "from_recipient": False,
+           "replied_ms": 0, "after_nudge": False}
+    nudged = False
+    domains = {a.partition("@")[2] for a in (recipients or ()) if "@" in a}
     for m in sorted(messages, key=lambda m: int(m["internalDate"])):
         if int(m["internalDate"]) <= after:
             continue
         sender = _address(m.get("from", ""))
-        if not sender or sender in own:
+        if not sender:
+            continue
+        if sender in own:
+            # His own second message in the thread: whatever answer follows
+            # came after a nudge, so it is not the first email's alone.
+            nudged = True
             continue
         if _BOUNCE.search(m.get("from", "")):
-            out["bounced"] = True
+            if not _DELAY.search((m.get("subject") or "").strip()):
+                out["bounced"] = True
             continue
-        if _AUTO.search((m.get("subject") or "").strip()):
+        if is_automatic(m):
+            out["auto_replied"] = True
+            if _GONE_TEXT.search(m.get("snippet") or ""):
+                out["gone"] = True
             continue
         out["replied"] = True
         out["replied_on"] = (m.get("date") or "")[:16]
+        out["replied_ms"] = int(m["internalDate"])
+        out["from_recipient"] = (recipients is None or sender in recipients
+                                 or sender.partition("@")[2] in domains)
+        out["after_nudge"] = nudged
         break
     return out
 
@@ -157,3 +222,18 @@ def run(refresh: bool = False) -> None:
     hits = sum(r["replied"] for r in rows)
     print(f"\n{hits} of {len(rows)} outreach emails got a human reply "
           f"({hits / max(len(rows), 1):.0%}).")
+
+
+def record(outcomes: dict) -> None:
+    """Merges outcomes read elsewhere into this cache, keyed by message id.
+
+    reply_ledger reads the same threads with more of each message (the
+    auto-reply headers, the opening text), so its answer replaces the
+    subject-only one recorded here before.
+    """
+    if not outcomes:
+        return
+    cache = load()
+    for mid, out in outcomes.items():
+        cache[mid] = {**cache.get(mid, {}), **out}
+    _save(cache)

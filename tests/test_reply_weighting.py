@@ -97,12 +97,14 @@ class Weighting(unittest.TestCase):
         idx = orx.OutreachIndex([t])
         self.assertEqual(idx.search("ABS Acme"), [])
 
-    def test_style_window_counts_replied_emails_twice(self):
+    def test_style_window_counts_replied_emails_by_the_shrinkage_weight(self):
         from jobagent.outreach import style_profile as sp
         mails = [{**OUTREACH, "id": str(i), "body": OUTREACH["body"] + str(i),
                   "kind": "outreach", "replied": i == 0} for i in range(sp.MIN_EMAILS)]
         window = sp._initial(mails, days=None)
-        self.assertEqual(len(window), sp.MIN_EMAILS + sp.REPLY_WEIGHT - 1)
+        weight = sp.reply_weight(sp.MIN_EMAILS, 1)
+        self.assertGreater(weight, 1)
+        self.assertEqual(len(window), sp.MIN_EMAILS + weight - 1)
 
     def test_style_ignores_thank_you_notes(self):
         from jobagent.outreach import style_profile as sp

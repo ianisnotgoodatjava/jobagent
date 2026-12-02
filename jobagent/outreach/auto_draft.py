@@ -453,10 +453,16 @@ def run(limit: int = 5, min_fit: float = 2.0, dry_run: bool = True,
         path = os.path.join(
             out_dir,
             f"{row['row_number']:03d}_{batch_outreach._slug(row['Company'])}.txt")
+        from jobagent.outreach import send_timing
+        try:
+            send = send_timing.send_line()
+        except Exception as exc:        # advice must never stop a draft
+            send = f"unavailable ({type(exc).__name__})"
         with open(path, "w", encoding="utf-8") as f:
             f.write(f"Company:    {row['Company']}  (sheet row {row['row_number']})\n"
                     f"Role:       {row['Position']}\n"
                     f"Job link:   {fields.get('job_url', 'UNKNOWN')}\n"
+                    f"Send:       {send}\n"
                     f"\nSources:\n{fields.get('sources', '(none given)')}\n")
             for n, c in enumerate(contacts, 1):
                 style = c.get("style") or []
@@ -518,5 +524,7 @@ def run(limit: int = 5, min_fit: float = 2.0, dry_run: bool = True,
 
     _mark_done(done)
     print(f"\nDone. Drafts in {out_dir}/")
+    from jobagent.outreach import send_timing
+    send_timing.announce()
     print("Read the SOURCES line on each before sending — the hook is only "
           "worth\nanything if it is actually true.")

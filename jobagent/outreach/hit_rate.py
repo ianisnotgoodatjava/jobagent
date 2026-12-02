@@ -41,6 +41,7 @@ import re
 import statistics
 
 from jobagent.core.config import ME_RE, NETWORKING_KEYWORDS
+from jobagent.outreach import reply_labels
 from jobagent.people import contact_policy
 from jobagent.sources import interview_signals
 from jobagent.store import gmail_client
@@ -182,7 +183,11 @@ def _resolve(thread: list[dict], opener: dict) -> dict:
                 or contact_policy._BOUNCE_RE.search(subject)):
             bounced = True
             continue
-        if interview_signals.is_automated(frm, subject):
+        # The snippet as well as the subject: Exchange answers "Re: <his
+        # subject>" with "I am out of the office..." and nothing else, and a
+        # subject-only test scored that as the person replying.
+        if (interview_signals.is_automated(frm, subject)
+                or reply_labels.is_automatic(message)):
             continue
         when = _date(message.get("date"))
         if sent and when and when < sent:
