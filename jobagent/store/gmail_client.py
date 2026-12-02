@@ -650,3 +650,107 @@ def draft_headers(query: str = "", refresh: bool = False) -> list[dict]:
     out = [found[i] for i in ids if i in found]
     _DRAFT_CACHE[query] = out
     return out
+
+
+# ---------------------------------------------------------------------------
+# Batched reads by id.
+#
+# For readers that already know which messages or threads they want and need
+# only headers: the send-timing ledger reads hundreds of messages and threads.
+# One request each was the N+1 that exhausted the per-minute quota before.
+# A batch is one HTTP request, but Gmail runs the gets inside it at the same
+# time and refuses past a handful at once: 40 per batch came back as 141
+# refusals in 400, "429 Too many concurrent requests for user" and "403
+# rateLimitExceeded". So batches are small, paced, and slow down further the
+# moment anything is refused; a refused item is retried, never dropped.
+
+_GET_BATCH = {"messages": 10, "threads": 5}
+_GET_PAUSE = 0.6
+
+
+def batch_get(kind: str, ids: list[str], headers: list[str],
+              include_body: bool = False, attempts: int = 8,
+              strict: bool = True) -> dict:
+    """{id: raw resource} for message or thread ids, in metadata format.
+
+    `kind` is "messages" or "threads". With `include_body` the format is
+    "full", one item per request, since bodies do not batch (see
+    search_messages). Items still refused after `attempts` passes raise when
+    `strict` -- a caller that reads a missing thread as "no reply" must not
+    be handed a partial answer -- and are simply absent otherwise, for a
+    caller that keeps what it got and asks again next run.
+    """
+    if kind not in _GET_BATCH:
+        raise ValueError(kind)
+    svc = _service()
+    resource = getattr(svc.users(), kind)()
+    fmt = "full" if include_body else "metadata"
+    found: dict = {}
+    gone: set = set()
+    pending = list(dict.fromkeys(ids))
+    size = 1 if include_body else _GET_BATCH[kind]
+    pause = _GET_PAUSE
+    for attempt in range(attempts):
+        if not pending:
+            break
+        if attempt:
+            time.sleep(10 * attempt)
+        failed: list[str] = []
+
+        def collect(request_id, response, exception):
+            if exception is not None:
+                status = getattr(getattr(exception, "resp", None), "status", None)
+                (gone.add if status == 404 else failed.append)(request_id)
+                return
+            found[request_id] = response
+
+        for begin in range(0, len(pending), size):
+            before = len(failed)
+            batch = svc.new_batch_http_request(callback=collect)
+            for item in pending[begin:begin + size]:
+                batch.add(resource.get(userId="me", id=item, format=fmt,
+                                       metadataHeaders=headers),
+                          request_id=item)
+            try:
+                batch.execute()
+            except Exception:
+                failed.extend(i for i in pending[begin:begin + size]
+                              if i not in found and i not in gone)
+            # Refused: wait longer before the next batch. Clean: ease back.
+            pause = (min(8.0, pause * 2) if len(failed) > before
+                     else max(_GET_PAUSE, pause * 0.8))
+            time.sleep(pause)
+        pending = [i for i in dict.fromkeys(failed) if i not in found]
+    if pending and strict:
+        raise RuntimeError(
+            f"Gmail returned {len(found)} of {len(ids) - len(gone)} {kind}; "
+            f"{len(pending)} still refused after {attempts} passes.")
+    return found
+
+
+def body_of(message: dict) -> str:
+    """The text of a message fetched in "full" format."""
+    return _extract_body(message.get("payload", {}))
+
+
+def list_ids(query: str, limit: int = 2000) -> list[dict]:
+    """[{id, threadId}] matching a search, newest first, without fetching any.
+
+    Raises rather than returning short when the list call is refused: an
+    incomplete id list reads as mail that was never sent.
+    """
+    svc = _service()
+    out, page = [], None
+    while len(out) < limit:
+        response = _retry(
+            lambda: svc.users().messages().list(
+                userId="me", q=query, pageToken=page,
+                maxResults=min(500, limit - len(out))).execute(),
+            attempts=BODY_RETRY_ATTEMPTS)
+        if response is None:
+            raise RuntimeError(f"Gmail search refused after retries: {query[:70]}")
+        out.extend(response.get("messages", []))
+        page = response.get("nextPageToken")
+        if not page:
+            break
+    return out

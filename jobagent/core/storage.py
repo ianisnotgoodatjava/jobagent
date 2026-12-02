@@ -108,6 +108,9 @@ FILES = {e.name: e for e in (
           "reply and bounce per outreach thread, re-read from Gmail"),
     Entry("outreach_replies", "outreach_replies.json", CACHE,
           "which corpus emails got a human reply"),
+    Entry("outreach_ledger", "outreach_ledger.json", CACHE,
+          "first-touch outreach with send time and thread state, for "
+          "send_timing and reply_patterns"),
     Entry("followup_labels", "followup_labels.json", CACHE,
           "follow-up training labels from Gmail thread state"),
     Entry("contacts_harvest", "contacts_harvest.json", CACHE,

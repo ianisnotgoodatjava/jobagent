@@ -210,6 +210,9 @@ def run(draft_dir: str = DRAFT_DIR, dry_run: bool = True,
                     print(f"  ! {contact['addr']}: "
                           f"{type(exc).__name__}: {str(exc)[:90]}")
             print(f"\n{made} draft(s) in Gmail, unsent.")
+            if made:
+                from jobagent.outreach import send_timing
+                send_timing.announce()
 
     if dry_run:
         print("\nDry run. Add --write to apply.")

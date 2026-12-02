@@ -38,7 +38,7 @@ LAYOUT = {
              "app_identity", "company_aliases", "corrections", "job_title", "role_extract", "text_classifier", "job_posting",
              "resume_bank", "sender_profile", "linkedin_helper", "hook_forms",
              "shared_traits", "email_text", "posting_target", "desk_match", "bio_facts", "affinity",
-             "storage", "home", "launchd", "skills"],
+             "storage", "home", "launchd", "skills", "us_holidays", "beta_rates"],
     # store: everything that touches the network or disk state
     "store": ["google_auth", "gmail_client", "sheets", "calendar_client", "notify"],
     # sources: reading the outside world into domain objects
@@ -58,7 +58,7 @@ LAYOUT = {
                  "style_profile", "style_check", "outreach_corpus",
                  "outreach_retrieval", "outreach_kind", "reply_labels", "follow_up", "followup_model",
                  "followup_scheduler", "reoutreach", "open_loops", "targets",
-                 "hit_rate"],
+                 "hit_rate", "reply_ledger", "send_timing", "reply_patterns"],
     # sheetops: keeping the sheet correct
     "sheetops": ["sheet_clean", "sheet_format", "dedupe", "fix_positions",
                  "clean_positions", "location_backfill", "jd_backfill", "enrich",

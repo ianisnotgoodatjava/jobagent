@@ -778,6 +778,19 @@ COMMANDS = [
         "jobagent.console.handlers:cmd_style",
     ),
     Command(
+        'send-timing', 'draft',
+        'When your first-touch emails got answered: reply rates by day, hour '
+        'and holiday week, shrunk for small samples, and the next window to '
+        'press Send',
+        "jobagent.console.handlers:cmd_send_timing",
+        args=(
+            A('--refresh', action="store_true",
+              help='Re-read sent mail and threads from Gmail first'),
+            A('--patterns', action="store_true",
+              help='Also test which ways of writing went with replies'),
+        ),
+    ),
+    Command(
         'outreach-examples', 'draft',
         'Show your most similar past outreach emails for a row, to base a '
         'new draft on',

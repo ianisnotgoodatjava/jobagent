@@ -135,6 +135,16 @@ def _phrase_problems(text: str) -> list[str]:
     return out
 
 
+def _reply_notes(text: str, subject: str) -> list[str]:
+    """Where the draft goes against a writing pattern his replies credibly
+    favour. Usually nothing: see reply_patterns for how high that bar is."""
+    try:
+        from jobagent.outreach import reply_patterns
+        return reply_patterns.draft_notes(text, subject)
+    except Exception:
+        return []
+
+
 def check(body: str, subject: str = "", follow_up: bool = False) -> list[str]:
     """Every way this draft departs from the corpus. Empty means it passes.
 
@@ -150,6 +160,7 @@ def check(body: str, subject: str = "", follow_up: bool = False) -> list[str]:
 
     if not follow_up:
         problems.extend(_phrase_problems(text))
+        problems.extend(_reply_notes(text, subject))
 
     for token in _never_used():
         if token in lower:

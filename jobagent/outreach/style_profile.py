@@ -107,10 +107,23 @@ def _initial(corpus: list[dict], days: int | None = RECENT_DAYS,
     return window if follow_up else _weighted(window)
 
 
+def reply_weight(n: int, n_replied: int) -> int:
+    """How many times each replied email counts, out of `n` measured.
+
+    See REPLY_PRIOR. Counting each of them 1 + n / REPLY_PRIOR times gives
+    the answered emails' own style a share n_replied / (n_replied +
+    REPLY_PRIOR) of the profile, on top of his style overall.
+    """
+    if not n_replied or not n:
+        return 1
+    return max(1, round(1 + n / REPLY_PRIOR))
+
+
 def _weighted(emails: list[dict]) -> list[dict]:
-    """The emails with every replied one repeated, REPLY_WEIGHT times in all."""
+    """The emails with every replied one repeated, reply_weight() times in all."""
+    w = reply_weight(len(emails), sum(1 for e in emails if e.get("replied")))
     return emails + [e for e in emails if e.get("replied")
-                     for _ in range(REPLY_WEIGHT - 1)]
+                     for _ in range(w - 1)]
 
 
 def _clean(body: str) -> str:
@@ -129,10 +142,19 @@ def load(path: str = CORPUS) -> list[dict]:
     return reply_labels.annotate(records)
 
 
-# How many times an email that got a reply is counted when measuring his
-# style. His habits in the notes people answered should pull the profile
-# toward them, without letting a handful of replies stand in for the rest.
-REPLY_WEIGHT = 2
+# How hard the emails someone answered pull the measured style toward them.
+#
+# This was a flat 2: every replied email counted twice, which gives the
+# answered emails the same pull whether there are three of them or three
+# hundred. It is now a shrinkage estimate. The style of the answered emails
+# is a noisy guess at "the style that gets answered", so it is trusted in
+# proportion to how many there are: with r of them it gets a share
+# r / (r + REPLY_PRIOR) of the profile against his style overall. 40, not
+# less, because replies follow the recipient more than the writing
+# (style_check's note), so it takes forty answered emails before their style
+# gets half the say. At the window's usual 120 emails that is each replied
+# email counted 4 times; with ten replies they pull a fifth of the way.
+REPLY_PRIOR = 40
 
 
 # Turns of phrase worth measuring rather than assuming. Each is something a
@@ -243,8 +265,14 @@ def measure(path: str = CORPUS, days: int | None = RECENT_DAYS,
 
     total = len(emails)
     spans = sorted(d for e in emails if (d := _sent_on(e)))
+    distinct = {id(e): e for e in emails}.values()
     return {
         "n": total,
+        # The emails themselves, before replied ones are counted extra.
+        "distinct": len(distinct),
+        "replied": sum(1 for e in distinct if e.get("replied")),
+        "reply_weight": reply_weight(len(distinct),
+                                     sum(1 for e in distinct if e.get("replied"))),
         # So prompt_block can say which emails this is measured over. Claiming
         # "measured over 345 emails" while reading 150 of them is the kind of
         # false precision that makes a profile hard to trust.
@@ -276,11 +304,17 @@ def prompt_block(path: str = CORPUS, days: int | None = RECENT_DAYS) -> str:
     opening, opening_n = profile["opening"]
 
     span = profile.get("span")
-    over = (f"his {total} most recent first-contact emails, "
-            f"{span[0]} to {span[1]}" if span else f"{total} emails he has sent")
+    distinct = profile.get("distinct", total)
+    over = (f"his {distinct} most recent first-contact emails, "
+            f"{span[0]} to {span[1]}" if span else f"{distinct} emails he has sent")
+    weight = profile.get("reply_weight", 1)
+    lean = (f"The {profile['replied']} that got a human reply count {weight} "
+            f"times each, so the shares below lean toward what was answered."
+            if profile.get("replied") and weight > 1 else "")
     lines = [
         f"HOW {sender_profile.first_name().upper()} ACTUALLY WRITES — "
         f"measured over {over}.",
+        *([lean] if lean else []),
         "Match this. It is not a style preference, it is what the corpus says.",
         "Older mail of his is deliberately excluded: he writes differently now.",
         "",
@@ -309,6 +343,15 @@ def prompt_block(path: str = CORPUS, days: int | None = RECENT_DAYS) -> str:
     # prompt the generator has ever seen.
     flat = re.sub(r"\s*\n\s*", " ", sender_profile.sign_off()).strip()
     lines.append(f'  Signs off "{flat}".')
+    # What the replies themselves say about the writing -- usually that they
+    # cannot single out anything, which is worth the generator knowing too.
+    try:
+        from jobagent.outreach import reply_patterns
+        replies = reply_patterns.prompt_block()
+    except Exception:
+        replies = ""
+    if replies:
+        lines += ["", replies]
     return "\n".join(lines)
 
 
@@ -344,6 +387,10 @@ def run(path: str = CORPUS) -> None:
 # direct damage.
 EXEMPLAR_MAX_DAYS = 180
 
+# How close on topic an answered email must be, as a share of the best
+# match's score, to take an exemplar slot from an unanswered one.
+REPLIED_FLOOR = 0.5
+
 
 def exemplars(company: str = "", role: str = "", area: str = "",
               k: int = 2) -> list[dict]:
@@ -363,8 +410,8 @@ def exemplars(company: str = "", role: str = "", area: str = "",
     except Exception:
         return []
 
-    out, seen = [], set()
-    for _score, record in hits:
+    eligible, seen = [], set()
+    for score, record in hits:
         # Unwrapped: the corpus holds Gmail's 75-column plain text, and an
         # exemplar shown wrapped is copied wrapped — every draft then had a
         # newline mid-sentence, which Gmail displays as a broken line.
@@ -378,11 +425,22 @@ def exemplars(company: str = "", role: str = "", area: str = "",
         if key and key in seen:
             continue
         seen.add(key)
-        out.append({"subject": record.get("subject", ""), "body": body,
-                    "date": (record.get("date") or "")[:10],
-                    "replied": bool(record.get("replied"))})
-        if len(out) >= k:
-            break
+        eligible.append((score, {"subject": record.get("subject", ""), "body": body,
+                                 "date": (record.get("date") or "")[:10],
+                                 "replied": bool(record.get("replied"))}))
+    out = [mail for _, mail in eligible[:k]]
+    # At least one answered email among them, when one is near enough on
+    # topic. Retrieval already doubles a replied email's score, but with one
+    # reply in eight the top two are still usually both unanswered, and the
+    # generator is told to lean toward a GOT A REPLY example it then never
+    # sees. "Near enough" is half the best score: closer than that and it is
+    # the same kind of desk; further and it would be a different job's email.
+    if k >= 2 and out and not any(m["replied"] for m in out):
+        best = eligible[0][0]
+        swap = next((mail for score, mail in eligible[k:]
+                     if mail["replied"] and score >= REPLIED_FLOOR * best), None)
+        if swap:
+            out[-1] = swap
     return out
 
 

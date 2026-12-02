@@ -519,6 +519,24 @@ def cmd_style(args):
     style_profile.run()
 
 
+def cmd_send_timing(args):
+    from jobagent.outreach import reply_ledger, reply_patterns, send_timing
+    if args.refresh:
+        reply_ledger.run()
+    recs = reply_ledger.records()
+    if not recs:
+        raise SystemExit("no outreach ledger yet — run with --refresh")
+    cutoff = reply_ledger.reply_cutoff(recs)
+    units = reply_ledger.units(recs, cutoff["cutoff"])
+    if cutoff["measured"]:
+        print(f"Replies arrive in {cutoff['median']} days median, {cutoff['p90']} "
+              f"at the 90th percentile ({cutoff['n']} replies); silence counts "
+              f"after {cutoff['cutoff']} days.")
+    send_timing.report(send_timing.analyse(units))
+    if args.patterns:
+        reply_patterns.report(reply_patterns.analyse(units))
+
+
 def cmd_edgar(args):
     from jobagent.people import edgar_finder
     if args.form_d:
