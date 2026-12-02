@@ -326,6 +326,16 @@ def unanswered_threads(days: int = 45) -> list[dict]:
     return open_loops.scan(days_back=days, limit=400)
 
 
+@tool("Emails the status reader looked at in the last two weeks and did not "
+      "act on, because it was unsure: for each, the row(s), the email's "
+      "subject and sender, and the reader's quote and reason. These are "
+      "status questions for the user to settle by hand. Instant.",
+      {"days": {"type": "integer", "description": "Look back. Default 14."}})
+def status_questions(days: int = 14) -> list[dict]:
+    from jobagent.sources import status_reader
+    return status_reader.questions(days=days)
+
+
 @tool("Cold outreach that got no reply and is due exactly one follow-up "
       "(never a second; never on a thank-you note or scheduling mail). Each "
       "has a thread_id for draft_followup. Takes a minute.")

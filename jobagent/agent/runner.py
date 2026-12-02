@@ -55,7 +55,7 @@ names, no filler, no praise. If a tool fails, say which one in Flags and move on
 DAILY = """Today is {today:%A, %B %-d, %Y}. Run the daily pass.
 
 1. Look: pipeline_summary, unanswered_threads, drafts_waiting, followups_due, \
-drafting_gaps.
+drafting_gaps, status_questions.
 2. Act, within budget:
    - research_and_draft for the best drafting gaps: applied in 2026, a real \
 employer (not a staffing agency, not a job title sitting in the company \
@@ -73,8 +73,9 @@ deadline. Sheet row where there is one. If nothing is waiting, one line saying s
 how many other drafts are waiting, then when to send them: the send_window \
 from drafts_waiting, as given.
 **Pipeline** -- one line: counts by status, applications in the last 14 days.
-**Flags** -- junk or duplicate rows, research that found nobody, refusals, \
-failed tools. Leave the section out if there are none."""
+**Flags** -- status_questions first (row, subject, what is unclear, so the \
+status can be set by hand), then junk or duplicate rows, research that found \
+nobody, refusals, failed tools. Leave the section out if there are none."""
 
 ASK = """{question}
 

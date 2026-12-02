@@ -92,8 +92,13 @@ FILES = {e.name: e for e in (
           "drafts already written, so none is written twice"),
     Entry("notified", "notified.json", LEDGER,
           "reach-outs already reported, so no reminder repeats"),
+    Entry("reply_drafts", "reply_drafts.json", LEDGER,
+          "inbox mail already judged for a reply, so none is drafted twice"),
     Entry("rejection_claims", "rejection_claims.json", LEDGER,
           "which email closed which row, so one email closes only one"),
+    Entry("status_reviews", "status_reviews.json", LEDGER,
+          "what the model read each status email as; losing it re-asks every "
+          "one and forgets the questions held for you"),
     Entry("common_ground", "common_ground.json", LEDGER,
           "common-ground searches already paid for, one per application and "
           "trait set"),

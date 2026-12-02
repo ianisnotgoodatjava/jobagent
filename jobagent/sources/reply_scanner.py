@@ -33,6 +33,8 @@ from jobagent.store import sheets
 from jobagent.core import status as status_mod
 from jobagent.core.company_match import company_mentioned, company_in_sender
 from jobagent.core.config import ME_RE
+from jobagent.core.date_utils import parse_date
+from jobagent.sources import status_reader
 from jobagent.sources.link_finder import _disambiguate, _role_conflicts
 
 # The Network column's vocabulary. It held TRUE/FALSE until the tracker was
@@ -108,9 +110,71 @@ def _answered_me(msg: dict, mine: dict[str, datetime.datetime]) -> bool:
     return when > started
 
 
+def _msg_date(msg: dict) -> datetime.date | None:
+    import email.utils
+    try:
+        return email.utils.parsedate_to_datetime(msg.get("date", "")).date()
+    except (TypeError, ValueError, IndexError):
+        return None
+
+
+def _predates(row: dict, when: datetime.date | None) -> bool:
+    """True when the application came after this message, so the message
+    cannot be about it. A day of slack covers a row logged from the very
+    email that mentions it.
+
+    Without this, the thank-you notes from a May interview for one Merley
+    role set a Merley application from October to interviewing.
+    """
+    applied = parse_date(row.get("Applied Date") or row.get("Applied Draes") or "")
+    return bool(when and applied and applied > when + datetime.timedelta(days=1))
+
+
+def _event_as_msg(event: dict) -> dict:
+    """A calendar event in the shape the reader reads mail in."""
+    start = (event.get("start") or {})
+    when = start.get("dateTime") or start.get("date") or ""
+    try:
+        date = datetime.datetime.fromisoformat(when).strftime("%a, %d %b %Y %H:%M:%S %z")
+    except ValueError:
+        date = when
+    attendees = ", ".join(a.get("email", "") for a in event.get("attendees") or [])
+    return {
+        "id": "cal:" + (event.get("id") or when),
+        "subject": event.get("summary") or "",
+        "from": (event.get("organizer") or {}).get("email", ""),
+        "date": date,
+        "body": f"Calendar event. Attendees: {attendees}. "
+                f"{event.get('description') or ''}",
+    }
+
+
+def _reader_rows(src: dict, row: dict, rows: list[dict]) -> list[dict]:
+    """The row in question and its siblings at the firm that already existed
+    when the message was sent, so the reader can say it is about another one
+    (a May interview for one Merley role, read against October's)."""
+    when = _msg_date(src)
+    return [r for r in rows
+            if r["Company"] == row["Company"] and not _predates(r, when)] or [row]
+
+
+def _read(src: dict, row: dict, rows: list[dict]):
+    def thread(tid=src.get("threadId")):
+        if not tid:
+            return []
+        try:
+            return gmail_client.get_thread(tid)
+        except Exception:
+            return []
+    return status_reader.judge(src, _reader_rows(src, row, rows), thread=thread,
+                               proposed="interview", source="replies")
+
+
 def _match_row(rows: list[dict], msg: dict) -> dict | None:
     """The single row this message is about, or None if unclear."""
     haystack = f"{msg['subject']} {msg.get('snippet', '')}".lower()
+    when = _msg_date(msg)
+    rows = [r for r in rows if not _predates(r, when)]
     matches = [
         r for r in rows
         if company_mentioned(r["Company"], haystack)
@@ -133,6 +197,9 @@ def scan(days_back: int = 460, dry_run: bool = False,
 
     # row_number -> (evidence for interviewing, evidence for networked)
     interview_ev: dict[int, str] = {}
+    # The message (or calendar event, shaped like one) behind each piece of
+    # interview evidence, so the reader can read what the rules matched.
+    interview_src: dict[int, dict] = {}
     network_ev: dict[int, str] = {}
 
     # --- 1. Inbound mail: invitations, and any human reply at all ----------
@@ -168,6 +235,7 @@ def scan(days_back: int = 460, dry_run: bool = False,
         ev = interview_signals.invite_evidence(msg)
         if ev:
             interview_ev.setdefault(rn, f"email \"{ev}\"")
+            interview_src.setdefault(rn, msg)
             # An invite proves a process is moving, but Network asks whether
             # you spoke to a *person*. Corfield was marked networked off an
             # invite from corfield@myworkday.com — nobody there ever wrote to
@@ -182,7 +250,7 @@ def scan(days_back: int = 460, dry_run: bool = False,
     # rejection email, but your "thank you for your time earlier today" note
     # proves the interview happened.
     sent_query = (
-        f'in:sent newer_than:{days_back}d ('
+        f'in:sent newer_than:{days_back}d -subject:"job tracker" ('
         'subject:"thank you" OR "thank you for your time" OR '
         '"pleasure speaking with you" OR "enjoyed our conversation" OR '
         '"opportunity to speak")'
@@ -206,6 +274,7 @@ def scan(days_back: int = 460, dry_run: bool = False,
             continue
         if int_ev:
             interview_ev.setdefault(row["row_number"], int_ev)
+            interview_src.setdefault(row["row_number"], msg)
         if net_ev:
             network_ev.setdefault(row["row_number"], net_ev)
 
@@ -219,19 +288,31 @@ def scan(days_back: int = 460, dry_run: bool = False,
             print(f"Calendar unavailable ({exc}).\n"
                   "  Re-authorize with: rm token.json && ./venv/bin/python cli.py list\n")
 
+    # A coffee chat is on the calendar too ("Pat's Inquiries to ... at
+    # Northwind", "Pat and Ana catch-up"). It proves a conversation, which is
+    # the Network column's question, but it is not an interview.
+    chats = [e for e in events
+             if interview_signals.is_networking_thread({"subject": e.get("summary") or ""})]
+    interviews = [e for e in events if e not in chats]
+
     for row in rows:
-        meetings = calendar_client.company_meetings(row["Company"], events)
+        for _, ev in calendar_client.company_meetings(row["Company"], chats)[:1]:
+            network_ev[row["row_number"]] = ev
+        meetings = calendar_client.company_meetings(row["Company"], interviews)
         if not meetings:
             continue
-        _, ev = meetings[0]
+        event, ev = meetings[0]
         rn = row["row_number"]
         # Calendar outranks wording, so it replaces any weaker evidence.
         interview_ev[rn] = ev
+        interview_src[rn] = _event_as_msg(event)
         network_ev[rn] = ev
 
     # --- 3. Apply -----------------------------------------------------------
     by_number = {r["row_number"]: r for r in rows}
     status_updates, upgrades, network_updates = [], [], []
+    held, declined = [], []
+    readings: dict[int, tuple] = {}
 
     for rn, ev in sorted(interview_ev.items()):
         row = by_number[rn]
@@ -241,9 +322,23 @@ def scan(days_back: int = 460, dry_run: bool = False,
         if corrections.is_locked(row, "Status"):
             continue
         current = status_mod.normalize(row.get("Status", ""))
+        if current not in (status_mod.APPLIED, status_mod.REJECTED):
+            continue
+        if status_reader.enabled():
+            src = interview_src.get(rn)
+            verdict = _read(src, row, rows) if src else None
+            if verdict is None:
+                held.append((row, ev, "no model answered" if src else "nothing to read"))
+                continue
+            if verdict.row != rn or verdict.kind not in (
+                    status_reader.INTERVIEW, status_reader.INTERVIEW_REJECTED):
+                declined.append((row, ev, verdict))
+                continue
+            ev = f"{ev} -- reader: \"{verdict.quote[:90]}\""
+            readings[rn] = (verdict, src)
         if current == status_mod.APPLIED:
             status_updates.append((row, ev))
-        elif current == status_mod.REJECTED:
+        else:
             # Already known to be over, but not that you got to a conversation
             # first. That is the distinction the yellow rows record.
             upgrades.append((row, ev))
@@ -268,6 +363,19 @@ def scan(days_back: int = 460, dry_run: bool = False,
     for row, ev in upgrades:
         print(f"  row {row['row_number']}: {row['Position'][:42]} @ {row['Company']}")
         print(f"        evidence: {ev}")
+
+    if declined:
+        print(f"\nThe reader did not take {len(declined)} as an interview "
+              f"(nothing written):")
+        for row, ev, v in declined:
+            print(f"  row {row['row_number']} {row['Company'][:24]}: {v.kind}"
+                  f"{'' if v.row in (None, row['row_number']) else f' (row {v.row})'}"
+                  f" -- {v.reason[:90]}")
+    if held:
+        print(f"\n{len(held)} held -- the reader could not be asked, so nothing "
+              f"was written:")
+        for row, ev, why in held:
+            print(f"  row {row['row_number']} {row['Company'][:24]}: {why}")
 
     print(f"\n{'Would set' if dry_run else 'Set'} Network=Yes on "
           f"{len(network_updates)} row(s):")
@@ -298,16 +406,26 @@ def scan(days_back: int = 460, dry_run: bool = False,
             notify_mod.send_reachout_reminder(reachouts, dry_run=True)
         return reachouts
 
-    today = datetime.date.today().isoformat()
+    today = f"{datetime.date.today():%-m/%-d/%Y}"
     for row, ev, new_status in (
         [(r, e, status_mod.INTERVIEWING) for r, e in status_updates]
         + [(r, e, status_mod.INTERVIEW_REJECTED) for r, e in upgrades]
     ):
-        note = f"Interview detected {today} [{ev}]"
-        notes = f"{row.get('Notes', '')}\n{note}".strip()
+        reading = readings.get(row["row_number"])
+        if reading:
+            verdict, src = reading
+            when = _msg_date(src)
+            line = status_reader.note(verdict, f"{when:%-m/%-d/%Y}" if when else today)
+        else:
+            line = f"Interview detected {today} [{ev}]"
+        # Result, not Notes: the sheet no longer has a Notes column, and a
+        # write to it was dropped without a word.
+        existing = (row.get("Result") or "").strip()
         sheets.update_row(row["row_number"],
                           {"Status": status_mod.display(new_status),
-                           "Notes": notes})
+                           "Result": f"{existing}; {line}" if existing else line})
+        if reading:
+            status_reader.mark_applied(reading[1], _reader_rows(reading[1], row, rows))
     for row, ev in network_updates:
         sheets.update_row(row["row_number"], {"Network": NETWORK_YES})
 

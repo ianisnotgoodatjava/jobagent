@@ -713,6 +713,22 @@ COMMANDS = [
         ),
     ),
     Command(
+        'draft-replies', 'draft',
+        'Draft a reply under each important inbox email that wants an '
+        'answer from you (asked something, interview invite, marked '
+        'important). Never sends',
+        "jobagent.console.handlers:cmd_draft_replies",
+        args=(
+            A('--draft', action="store_true",
+              help='Create the Gmail drafts. Without this, only list the '
+                   'mail that may want a reply'),
+            A('--days', type=int, default=7,
+              help='How far back in the inbox to look'),
+            A('--max', type=int, default=10,
+              help='Most replies to draft in one run'),
+        ),
+    ),
+    Command(
         'schedule-followups', 'draft',
         'Find silent outreach past the learned wait and draft ONE touch #2 '
         'each',

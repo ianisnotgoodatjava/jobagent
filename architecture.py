@@ -45,7 +45,8 @@ LAYOUT = {
     "sources": ["app_scanner", "rejection_scanner", "reply_scanner", "link_finder",
                 "apply_capture", "confirmation_corpus", "muse", "claude_api",
                 "claude_cli", "llm", "job_finder", "interview_signals",
-                "interview_calendar", "interview_model", "rejection_model", "ror"],
+                "interview_calendar", "interview_model", "rejection_model", "ror",
+                "status_reader"],
     # people: who to contact and at what address
     "people": ["people_finder", "edgar_finder", "team_pages", "people_search",
                "sourcing", "contact_finder", "contact_policy", "address_book",
@@ -58,7 +59,8 @@ LAYOUT = {
                  "style_profile", "style_check", "outreach_corpus",
                  "outreach_retrieval", "outreach_kind", "reply_labels", "follow_up", "followup_model",
                  "followup_scheduler", "reoutreach", "open_loops", "targets",
-                 "hit_rate", "reply_ledger", "send_timing", "reply_patterns"],
+                 "hit_rate", "reply_ledger", "send_timing", "reply_patterns",
+                 "inbox_replies"],
     # sheetops: keeping the sheet correct
     "sheetops": ["sheet_clean", "sheet_format", "dedupe", "fix_positions",
                  "clean_positions", "location_backfill", "jd_backfill", "enrich",

@@ -187,6 +187,12 @@ def cmd_stage_drafts(args):
                      resume=args.company)
 
 
+def cmd_draft_replies(args):
+    from jobagent.outreach import inbox_replies
+    inbox_replies.run(days_back=args.days, max_drafts=args.max,
+                      dry_run=not args.draft)
+
+
 def cmd_schedule_followups(args):
     from jobagent.outreach import followup_scheduler
     followup_scheduler.run(min_age_days=args.min_age, max_age_days=args.max_age,

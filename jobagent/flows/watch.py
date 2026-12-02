@@ -5,7 +5,8 @@ work in between:
 
   1. read Gmail for application confirmations that are not on the sheet yet,
      and add them;
-  2. pick up rejections and replies that arrived since the last pass;
+  2. pick up rejections and replies that arrived since the last pass, and
+     draft an answer under any important mail that is waiting on you;
   3. for each genuinely new application, search the web for the live posting,
      write the URL into the Job Link column, find a mid-level person on that
      team, and draft an outreach email to them;
@@ -74,6 +75,16 @@ def run(days_back: int = 14, limit: int = 3, min_fit: float = 2.0,
     from jobagent.sources import reply_scanner
     step(reply_scanner.scan, days_back=max(days_back, 120), dry_run=dry_run,
          use_calendar=False, notify=not dry_run)
+
+    # Mail that wants an answer from him, drafted while it is fresh. Before
+    # the slow steps, so a recruiter's question waits as little as it can.
+    print("\n[2b/7] Replies to important mail")
+    if not llm.available():
+        print(f"  skipped — {llm.why_unavailable()}")
+    else:
+        from jobagent.outreach import inbox_replies
+        step(inbox_replies.run, days_back=max(3, min(days_back, 7)),
+             max_drafts=10, dry_run=dry_run)
 
     after = step(sheets.list_rows)
     if after is None:
