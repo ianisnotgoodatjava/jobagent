@@ -18,6 +18,7 @@ address a web search inferred.
 import os
 import re
 
+from jobagent.core import status as status_mod
 from jobagent.core.config import ME_RE
 from jobagent.core import storage
 
@@ -157,6 +158,13 @@ def run(draft_dir: str = DRAFT_DIR, dry_run: bool = True,
         # contact and must not be the thing that blocks a real one.
         if existing and ME_RE.search(existing):
             existing = ""
+        # Research saved weeks ago can outlive its application: rejected
+        # since, or past the outreach window. Drafting it now would hand the
+        # next cleanup pass something to delete.
+        if row and not status_mod.worth_outreach(row):
+            print(f"  {item['company'][:24]:24s} | skipped — closed or applied "
+                  f"over {status_mod.outreach_max_age_days()} days ago")
+            continue
         for contact in item["contacts"]:
             print(f"  {item['company'][:24]:24s} | {contact['name'][:20]:20s} "
                   f"| {contact['addr'][:32]:32s} | "

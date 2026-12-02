@@ -1,4 +1,6 @@
-"""Deletes outreach drafts for companies that have since rejected you.
+"""Deletes outreach drafts for companies with nothing left worth an email:
+every application there rejected, or open but older than the outreach
+window (status.worth_outreach, about three months).
 
 There is no point networking into a role that is already closed, and a
 stale draft sitting in Drafts is easy to send by accident — which nearly
@@ -21,6 +23,7 @@ Only unsent drafts are touched; anything already sent lives in Sent and is
 out of reach here by construction.
 """
 
+import datetime
 import re
 from email.utils import parsedate_to_datetime
 
@@ -33,6 +36,21 @@ from jobagent.sources.link_finder import CONFIRMATION_PHRASES
 from jobagent.sources.rejection_scanner import _is_real_rejection
 
 _EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+
+# The first outreach this tool wrote. Older drafts are out of its reach.
+_OLDEST_OUTREACH = datetime.date(2026, 1, 1)
+
+
+def _written_before(date_header: str, cutoff: datetime.date) -> bool:
+    """Whether a draft's Date header is before `cutoff`.
+
+    An unreadable date counts as old: the cost of leaving a draft alone is
+    one stale email in Drafts, and the cost of a wrong delete is permanent.
+    """
+    try:
+        return parsedate_to_datetime(date_header).date() < cutoff
+    except (TypeError, ValueError, IndexError):
+        return True
 
 
 def _svc():
@@ -59,6 +77,11 @@ def _drafts() -> list[dict]:
     for draft in gmail_client.draft_headers():
         match = _EMAIL_RE.search(draft["to"])
         if not match:
+            continue
+        # Drafts from before 2026 predate this tool and are not its own. A
+        # firm being closed says nothing about them, and a deleted draft
+        # cannot be brought back with its date.
+        if _written_before(draft.get("date", ""), _OLDEST_OUTREACH):
             continue
         addr = match.group(0).lower()
         out.append({
@@ -88,21 +111,36 @@ def _same_company(a: str, b: str) -> bool:
     return company_id.same(a, b)
 
 
-def dead_companies() -> list[str]:
-    """Companies that rejected you and have no open application left."""
-    rejected, still_open = {}, set()
-    for row in sheets.list_rows():
+def dead_companies(rows: list[dict] | None = None, today=None) -> list[str]:
+    """Companies with nothing left worth an email.
+
+    Every application there is closed (rejected, or silent long enough to be
+    marked no response) or still open but older than the outreach window --
+    status.worth_outreach, the same rule the drafting paths use. Only
+    rejections counted here before, so a draft to a firm applied to in the
+    spring stayed in Drafts for as long as no rejection came, and the pile
+    had to be cleared by hand.
+
+    A row in any other state -- an offer, or a status that is your own note
+    -- keeps its company out of this list: nothing says it is over.
+    """
+    ended = (status_mod.REJECTED, status_mod.INTERVIEW_REJECTED,
+             status_mod.NO_RESPONSE)
+    finished, live = {}, set()
+    for row in (sheets.list_rows() if rows is None else rows):
         company = (row.get("Company") or "").strip()
         if not company:
             continue
         slug = company_slug(company)
-        state = status_mod.normalize(row.get("Status", ""))
-        if status_mod.is_open(row.get("Status", "")):
-            still_open.add(slug)
-        elif state in (status_mod.REJECTED, status_mod.INTERVIEW_REJECTED):
-            rejected[slug] = company
-    return [name for slug, name in rejected.items()
-            if not any(_same_company(slug, live) for live in still_open)]
+        raw = row.get("Status", "")
+        if status_mod.worth_outreach(row, today):
+            live.add(slug)
+        elif status_mod.is_open(raw) or status_mod.normalize(raw) in ended:
+            finished[slug] = company
+        else:
+            live.add(slug)
+    return [name for slug, name in finished.items()
+            if not any(_same_company(slug, other) for other in live)]
 
 
 def _latest(messages: list[dict]):
@@ -205,10 +243,31 @@ def has_newer_application(company: str, confirmations: dict | None = None,
     return sent.date() > max(applied)
 
 
+def matches(company: str, draft: dict) -> bool:
+    """Whether a draft is addressed to this company.
+
+    By recipient domain first -- prefix either way, so brindlewood.com
+    matches Brindlewood Clean Energy -- and failing that by the company name
+    in the subject. The length floors stop a two-letter slug claiming a
+    whole domain and a short name matching inside a longer word.
+    """
+    slug = company_slug(company)
+    if len(slug) < 3:
+        return False
+    domain = draft["domain"]
+    by_domain = domain == slug or (
+        min(len(domain), len(slug)) >= 6
+        and (domain.startswith(slug) or slug.startswith(domain)))
+    by_subject = (len(company) >= 4
+                  and company.lower() in draft["subject"].lower())
+    return by_domain or by_subject
+
+
 def run(dry_run: bool = False) -> None:
     dead = dead_companies()
     if not dead:
-        print("No companies where every application is closed.")
+        print("No companies where every application is closed or past the "
+              f"{status_mod.outreach_max_age_days()}-day outreach window.")
         return
 
     # Second gate, against Gmail rather than the sheet. See
@@ -228,35 +287,41 @@ def run(dry_run: bool = False) -> None:
 
     svc = _svc()
     drafts = _drafts()
-    print(f"{len(dead)} company/companies fully rejected; "
+    print(f"{len(dead)} company/companies closed or past the "
+          f"{status_mod.outreach_max_age_days()}-day window; "
           f"{len(drafts)} draft(s) with a recipient.\n", flush=True)
+
+    # Every company on the sheet that is not being cleaned up. A draft that
+    # also matches one of them stays: the matching is by name and domain
+    # prefix, and a closed "Harwell" row would otherwise take the drafts to
+    # Harwell International, applied to the week before.
+    dead_set = set(dead)
+    keep = {(r.get("Company") or "").strip() for r in rows} - dead_set - {""}
 
     removed = 0
     for company in sorted(dead):
-        slug = company_slug(company)
-        if len(slug) < 3:
+        if len(company_slug(company)) < 3:
             continue
         for draft in list(drafts):
-            domain = draft["domain"]
-            # Prefix either way: velawise vs falerock.com. The
-            # length floor stops a two-letter slug claiming a whole domain.
-            by_domain = domain == slug or (
-                min(len(domain), len(slug)) >= 6
-                and (domain.startswith(slug) or slug.startswith(domain)))
-            by_subject = (len(company) >= 4
-                          and company.lower() in draft["subject"].lower())
-            if not (by_domain or by_subject):
+            if not matches(company, draft):
+                continue
+            other = next((c for c in keep if matches(c, draft)), None)
+            if other:
+                print(f"  keeping   -> {draft['addr']:38s} "
+                      f"(also matches {other}, still live)")
+                drafts.remove(draft)
                 continue
 
             if dry_run:
                 print(f"  would delete -> {draft['addr']:38s} "
                       f"({company}) {draft['subject'][:40]}")
             else:
-                svc.users().drafts().delete(userId="me", id=draft["id"]).execute()
+                gmail_client.delete_draft(
+                    draft["id"], f"cleanup-drafts: {company} closed", svc=svc)
                 print(f"  deleted -> {draft['addr']:38s} "
                       f"({company}) {draft['subject'][:40]}")
             drafts.remove(draft)
             removed += 1
 
     print(f"\n{'Would delete' if dry_run else 'Deleted'} {removed} draft(s) "
-          f"to companies that already said no.")
+          f"to companies that said no or went past the outreach window.")

@@ -284,7 +284,9 @@ def run(rows: list[dict] | None = None, limit: int = 10,
             (r for r, _ in missing),
             key=lambda r: parse_date(r.get("Applied Draes", "")) or datetime.date.min,
             reverse=True)[:limit]
-    rows = [r for r in rows if status_mod.is_open(r.get("Status", ""))]
+    # Open and inside the outreach window: a cold email about a role applied
+    # to months ago reads as stale even when no rejection ever came.
+    rows = [r for r in rows if status_mod.worth_outreach(r)]
     rows, covered = one_per_firm(rows)
     rows = rows[:limit]
 

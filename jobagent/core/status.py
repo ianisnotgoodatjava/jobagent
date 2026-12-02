@@ -79,3 +79,41 @@ def normalize(raw: str) -> str:
 def is_open(raw: str) -> bool:
     """True when the application is still live — i.e. worth reaching out to."""
     return normalize(raw) in (APPLIED, INTERVIEWING)
+
+
+def outreach_max_age_days() -> int:
+    """How long after applying a cold email is still worth writing.
+
+    About three months. By then the role is filled or forgotten even when no
+    rejection ever arrived, and a note asking about it reads as stale.
+    Before this window, drafts piled up for applications older than that,
+    because every drafting path checked only the status, and they had to be
+    deleted by hand. OUTREACH_MAX_AGE_DAYS in .env changes it.
+    """
+    import os
+
+    try:
+        return int(os.environ.get("OUTREACH_MAX_AGE_DAYS") or 92)
+    except ValueError:
+        return 92
+
+
+def worth_outreach(row: dict, today=None) -> bool:
+    """True when a sheet row is open and recent enough to draft outreach for.
+
+    The one rule every drafting path and the draft cleanup share, so what
+    gets drafted and what gets cleaned up cannot drift apart. A row with no
+    readable applied date is judged on its status alone: an unknown date is
+    not evidence that it is old.
+    """
+    import datetime
+
+    from jobagent.core.date_utils import parse_date
+
+    if not is_open(row.get("Status", "")):
+        return False
+    applied = parse_date(row.get("Applied Draes", "") or "")
+    if applied is None:
+        return True
+    today = today or datetime.date.today()
+    return (today - applied).days <= outreach_max_age_days()

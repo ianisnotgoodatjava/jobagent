@@ -57,7 +57,9 @@ def _ready_for_outreach(days_back: int) -> list[dict]:
     for r in sheets.list_rows():
         # Rejected/interview-rejected rows are skipped: no point networking
         # into a role that is already closed.
-        if not status_mod.is_open(r.get("Status", "")):
+        # Also skipped: open rows past the outreach window, which the
+        # draft cleanup would delete anyway.
+        if not status_mod.worth_outreach(r):
             continue
         # The "Contact Name" column was removed when the tracker was trimmed
         # to A-J, so this filter silently matched nothing. Whether a company

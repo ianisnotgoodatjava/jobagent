@@ -343,8 +343,11 @@ def run(limit: int = 5, min_fit: float = 2.0, dry_run: bool = True,
 
     llm.require()
 
+    # Open and inside the outreach window (status.worth_outreach), the same
+    # rule draft_cleanup deletes by -- drafting what the next pass deletes
+    # would only spend research on it.
     open_rows = [r for r in sheets.list_rows()
-                 if status_mod.is_open(r.get("Status", ""))]
+                 if status_mod.worth_outreach(r)]
     # The agent picks rows by judgment, then asks for exactly those. They
     # still go through select_targets, so the wenworth-agency, interviewing,
     # already-researched and one-firm-per-run rules apply to its picks too.

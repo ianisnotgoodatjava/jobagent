@@ -449,6 +449,54 @@ def forget_draft_cache() -> None:
     """Drops the per-process draft list (the on-disk header store stays)."""
     _DRAFT_CACHE.clear()
 
+
+def delete_draft(draft_id: str, reason: str, svc=None,
+                 folder: str | None = None) -> str:
+    """Saves a draft whole, then deletes it. Returns the saved .eml path.
+
+    Gmail cannot restore a deleted draft and this project's token cannot move
+    one to Trash, so the copy written here is the only one left. Every delete
+    in the package goes through this function. Before it existed, neither
+    cleanup-drafts nor prune-repeat-contacts kept anything: on 2026-11-30
+    drafts disappeared from Drafts and there was no way to tell what they
+    had been, or what had removed them.
+
+    The raw message is saved, resume attachment included, so a draft can be
+    put back as it was. If the copy cannot be written the draft is not
+    deleted: the OSError propagates first.
+    """
+    import datetime
+
+    svc = svc or _service()
+    folder = folder or os.path.join(storage.directory("drafts_deleted"),
+                                    f"{datetime.date.today():%Y-%m-%d}")
+    os.makedirs(folder, exist_ok=True)
+    draft = svc.users().drafts().get(userId="me", id=draft_id,
+                                     format="raw").execute()
+    raw = base64.urlsafe_b64decode(draft["message"]["raw"])
+    saved = os.path.join(folder, f"{draft_id}.eml")
+    with open(saved, "wb") as fh:
+        fh.write(raw)
+        fh.flush()
+        os.fsync(fh.fileno())
+    head = raw[:8000].decode("utf-8", "replace")
+
+    def _header(name: str) -> str:
+        for line in head.splitlines():
+            if line.lower().startswith(name.lower() + ":"):
+                return line.split(":", 1)[1].strip()
+        return ""
+
+    record = {
+        "id": draft_id, "to": _header("To"), "subject": _header("Subject"),
+        "reason": reason, "file": os.path.basename(saved),
+        "deleted_at": datetime.datetime.now().isoformat(timespec="seconds"),
+    }
+    storage.update(os.path.join(folder, "_index.json"),
+                   lambda cur: [*(cur or []), record], [], indent=1)
+    svc.users().drafts().delete(userId="me", id=draft_id).execute()
+    return saved
+
 # Gmail bills each sub-request in a batch separately: drafts.get costs 5 quota
 # units and the per-user ceiling is 250 units a second. Batching saves the HTTP
 # round trips, not the quota — a 100-wide batch bursts to 500 units at once and
